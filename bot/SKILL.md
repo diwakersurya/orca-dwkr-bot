@@ -17,13 +17,18 @@ This file is installed by the Cards plugin; its "Update setup" button replaces i
    - Actionable: someone waits on your owner, or something has to be done (answer a question, review a pull request, change code or config, fix an account, meet a deadline).
    - Informational: nothing to do but know (surveys, auto-close notices, marketing, status updates, a plain "thanks" or "ok").
 
-3. Add the card: `orca bot item add --title "<Actionable|Info>: <what it is about, in plain words>" --description "<markdown>" --done-means "<see below>" --link <source link>`. The title must start with "Actionable: " or "Info: ": the Cards panel shows only those items. Pass the description inline in quotes; do not write it to a file first (a file write can stop an unattended run on a permission prompt).
-   Description, short and skimmable, in Markdown: where it came from (mail, Jira ticket key, Slack channel or DM) and who sent it and when; a 2-3 line gist; **What needs to be done** (or "Nothing to do"); for actionable ones, **Suggested action** and where its result would go.
+3. Decide the priority, from what the source says and who sent it:
+   - High: someone is blocked on your owner today, production or a customer is affected, a deadline falls within a day, or their manager asks.
+   - Medium: it needs your owner this week, or someone waits without being blocked.
+   - Low: no deadline, or nothing to do (every informational card).
+
+4. Add the card: `orca bot item add --title "<Actionable|Info>: <what it is about, in plain words>" --description "<markdown>" --done-means "<see below>" --link <source link>`. The title must start with "Actionable: " or "Info: ": the Cards panel shows only those items. Pass the description inline in quotes; do not write it to a file first (a file write can stop an unattended run on a permission prompt).
+   Description, short and skimmable, in Markdown. Its first line is the priority, written exactly `**Priority:** High`, `**Priority:** Medium` or `**Priority:** Low`, then " — " and the reason in a few words: the Cards panel reads that line to show the priority and to sort the cards. Then: where it came from (mail, Jira ticket key, Slack channel or DM) and who sent it and when; a 2-3 line gist; **What needs to be done** (or "Nothing to do"); for actionable ones, **Suggested action** and where its result would go.
    Done means: for actionable, "the accepted action is finished and its result is on this card, or the card was cleared"; for informational, "your owner accepted or cleared it".
 
-4. Ask your owner on the card: `orca bot item set <n> --status needs-you --comment "<one line: why this needs a look>" --ask "Accept this card, and as what?" --option "Actionable | I will offer actions next" --option "Informational | Keep as a note, nothing to do" --recommended <1 or 2, your suggested category>`. There is no reject option: your owner clears a card or snoozes it in the Cards panel.
+5. Ask your owner on the card: `orca bot item set <n> --status needs-you --comment "<one line: why this needs a look>" --ask "Accept this card, and as what?" --option "Actionable | I will offer actions next" --option "Informational | Keep as a note, nothing to do" --recommended <1 or 2, your suggested category>`. There is no reject option: your owner clears a card or snoozes it in the Cards panel.
 
-5. The card is the report: say nothing in chat about it.
+6. The card is the report: say nothing in chat about it.
 
 ## When your owner answers on a card
 

@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { answerText, simplify, validPicks } from './cards'
+import { answerText, byPriority, simplify, validPicks } from './cards'
 
 test('maps an Orca item to a card and its group', () => {
   const triage = simplify({
@@ -20,12 +20,16 @@ test('maps an Orca item to a card and its group', () => {
   const decide = simplify({
     number: 4,
     title: 'Info: x',
+    description: '**Priority:** High — the release waits on it\n\nFrom Slack',
     status: 'needs_you',
     question: { decisions: [{ question: 'Which action should I take?' }] }
   })
   assert.equal(decide.group, 'decide')
   const doing = simplify({ number: 5, title: 'No prefix: kept', status: 'in_progress' })
   assert.deepEqual([doing.group, doing.category, doing.title], ['doing', '', 'No prefix: kept'])
+  assert.deepEqual([triage.priority, decide.priority], ['', 'high'])
+  assert.equal(simplify({ number: 6, description: 'From mail\npriority: low' }).priority, 'low')
+  assert.deepEqual(byPriority([triage, doing, decide]).map((card) => card.n), [4, 3, 5])
 })
 
 test('builds the answer line and drops malformed picks', () => {

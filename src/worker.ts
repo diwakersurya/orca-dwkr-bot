@@ -16,11 +16,17 @@ const run = promisify(execFile)
 
 const fail = (code: string, message: string) => Object.assign(new Error(message), { code })
 
+type Bot = { id: string; name: string }
+/** The owner bot, looked up once per worker run: each `orca` call costs about a second. */
+// ponytail: a renamed or deleted bot is noticed when an orca call fails (the memo is dropped) or the worker restarts.
+let knownBot: { wanted: string; bot: Promise<Bot> } | undefined
+
 async function orcaCli(args: string[]): Promise<string> {
   try {
     const { stdout } = await run(ORCA, args, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 })
     return stdout
   } catch (error: any) {
+    knownBot = undefined
     const why = String(error?.stderr || error?.message || error).trim().slice(0, 300)
     throw fail('orca_cli_failed', `orca ${args.slice(0, 2).join(' ')} failed: ${why}`)
   }
@@ -32,14 +38,22 @@ const exists = (path: string) => access(path).then(() => true, () => false)
 const homeOf = (bot: string) => join(homedir(), '.orca', 'bots', bot)
 const botFile = (name: string) => readFile(new URL(`../bot/${name}`, import.meta.url), 'utf8')
 
-type Bot = { id: string; name: string }
 type Automation = { id: string; name: string; enabled: boolean; bot?: { botId: string } }
 
 export default function activate(orca: OrcaWorkerApi): void {
   const settings = async () => readSettings(await orca.settings.get())
 
+  function ownerBot(wanted: string): Promise<Bot> {
+    if (knownBot?.wanted !== wanted) {
+      const bot = findBot(wanted)
+      knownBot = { wanted, bot }
+      bot.catch(() => knownBot?.bot === bot && (knownBot = undefined))
+    }
+    return knownBot.bot
+  }
+
   /** The bot named in Settings, or the only bot on this computer. */
-  async function ownerBot(wanted: string): Promise<Bot> {
+  async function findBot(wanted: string): Promise<Bot> {
     const bots: Bot[] = (await orcaJson(['bot', 'list'])).bots ?? []
     const bot = wanted ? bots.find((b) => b.name === wanted) : bots.length === 1 ? bots[0] : undefined
     if (bot) return bot
@@ -68,16 +82,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const bot = await ownerBot(s.bot)
       const { mail, poll } = await automationsOf(bot)
+      const skill = await readFile(join(homeOf(bot.name), 'skills', 'cards', 'SKILL.md'), 'utf8').catch(() => null)
       return {
         bot: bot.name,
-        skill: await exists(join(homeOf(bot.name), 'skills', 'cards', 'SKILL.md')),
+        skill: skill !== null,
+        skillOld: skill !== null && skill !== (await botFile('SKILL.md')),
         mail: state(mail, mailEvents(s).length > 0),
         poll: state(poll, pollPrompt(s) !== null),
         sources,
         problems
       }
     } catch (error: any) {
-      return { bot: '', skill: false, mail: 'none', poll: 'none', sources, problems: [...problems, error.message] }
+      return { bot: '', skill: false, skillOld: false, mail: 'none', poll: 'none', sources, problems: [...problems, error.message] }
     }
   }
 

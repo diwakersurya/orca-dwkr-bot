@@ -13,8 +13,10 @@ mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pic
 
 ## What you get
 
-- **Board**: cards grouped as *To triage*, *Waiting on your choice* and *In hand*. Each card has a
-  gist, details, a link to its source and answer buttons (the bot's suggestion has a star).
+- **Board**: cards grouped as *To triage*, *Waiting on your choice* and *In hand*, highest priority
+  first. Each card is a few lines: an icon for its source and one for its priority (high, medium,
+  low: the bot decides it), a gist, answer buttons (the bot's suggestion has a star), and small icon
+  buttons for details, opening the source, snooze and clear.
 - **Send**: pick a button per card, or *Pick suggested*, then send them all at once.
 - **Snooze**: hide a card for 5 minutes, 1 hour, 1 day or 1 week. It comes back on its own.
 - **Clear**: close a card for good. A few seconds of *Undo* first.
@@ -65,6 +67,10 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 
 - A card is an item of your bot with a title starting `Actionable:` or `Info:`. The panel lists
   them with `orca bot item list`.
+- The priority is the first line of the card's description (`**Priority:** High`), which the bot
+  writes when it makes the card. Cards made before version 0.3.2 have none and show no priority icon.
+- The panel keeps the last cards it read, so it opens with them at once and then reads them again.
+  Three placeholders show only before the first read.
 - **Set up** writes two files into the bot's home folder (`skills/cards/SKILL.md`, the rules the bot
   follows for cards, and `bin/cards-poll-due.sh`, which decides which 5-minute ticks run) and
   creates two automations for the bot: `Cards: mail` (starts on matching mail) and
@@ -94,13 +100,18 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 - **`cannot import "./panel.sample"`.** Orca's loader reads a dot in a file name as its extension:
   name files `sample.ts`, not `panel.sample.ts`.
 - **A test never ends.** A timer in the panel keeps Node alive: call `unref()` on it.
+- **The panel took seconds to show cards.** Each `orca` call the worker makes costs about a second,
+  and a read made two in a row (which bot, then its items). The worker now looks the bot up once per
+  run, and the panel opens with the cards of the last read.
+- **A pressed button is not found in a test (`key` is undefined).** A mapped list placed beside
+  other children loses its keys. Give the parent one array: `{[<Text key="a" />, ...list.map(...)]}`.
 - **Icons stay one colour.** Orca's built-in icons are single-colour glyphs, and on a button only
   `tone="danger"` colours one. The colour icons are the plugin's own PNG files shown with `Image`.
 - **`Image: ignored invalid src`.** `Image` takes `.png`, `.jpg` and `.webp` files of the plugin, not
   `.svg`. Each icon is drawn as an SVG and converted:
   `sips -s format png -z 96 96 assets/mail.svg --out assets/mail.png`.
-- **An icon is 40px wide.** That is `Image`'s smallest size. For a 24px icon, put
-  `<Image size="full">` inside a `<Box width={24} height={24}>`.
+- **An icon is 40px wide.** That is `Image`'s smallest size. For a 20px icon, put
+  `<Image size="full">` inside a `<Box width={20} height={20}>`.
 
 ## Develop
 

@@ -24,11 +24,16 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
   assert.equal(view.find({ text: 'Reject' }), null)
   // A wrong icon path only shows a placeholder, so check each one is a file.
   const icons = view.findAll({ type: 'Image' }).map((image) => String(image.props.src))
-  assert.equal(icons.length, 5)
+  assert.equal(icons.length, 7)
+  // Highest priority first, and a card's link opens from its icon button.
+  assert.ok(view.findAll({ type: 'Image' }).some((image) => image.props.alt === 'High priority'))
+  await view.press({ testId: 'open-7' })
+  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: 'https://example.atlassian.net/browse/CO-1' }])
   for (const src of icons) assert.ok(existsSync(new URL(`../${src}`, import.meta.url)), src)
 
   // Snooze hides the card here and tells the bot nothing.
-  await view.select({ label: 'Snooze card 7' }, '3600000')
+  await view.press({ testId: 'snooze-7' })
+  await view.press({ testId: 'snooze-7-3600000' })
   assert.equal(view.find({ testId: 'clear-7' }), null)
   assert.ok(view.find({ text: '1 snoozed' }))
   await view.press({ text: 'Wake all' })
@@ -41,7 +46,7 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
   assert.ok(view.find({ testId: 'clear-9' }))
   await view.press({ testId: 'clear-9' })
 
-  await view.press({ text: 'Pick suggested' })
+  await view.press({ testId: 'suggested' })
   await view.press({ testId: 'pick-7-Nothing for now' })
   await view.press({ text: 'Send 2 to ranger' })
   assert.deepEqual(sentPicks, [
@@ -61,5 +66,26 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
   assert.equal(host.data().settings.workStart, 9)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('opens with the last cards when the worker cannot be read', async () => {
+  let down = false
+  const host = mockHost({
+    requests: {
+      'cards.list': () => {
+        if (down) throw new Error('worker is down')
+        return { bot: 'ranger', cards: SAMPLE }
+      },
+      'setup.status': () => STATUS
+    }
+  })
+  const first = await mount(panel, { host })
+  const persisted = { plugin: { ...first.persisted.plugin } }
+  await first.unmount()
+  down = true
+  const view = await mount(panel, { host, persisted })
+  assert.ok(view.find({ text: /worker is down/ }))
+  assert.ok(view.find({ testId: 'clear-7' }))
   await view.unmount()
 })

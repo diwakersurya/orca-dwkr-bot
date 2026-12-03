@@ -2,11 +2,14 @@
 
 export type Reply = { label: string; detail?: string; recommended?: boolean }
 export type Group = 'triage' | 'decide' | 'doing'
+export type Priority = 'high' | 'medium' | 'low'
 export type Card = {
   n: number
   version: number
   title: string
   category: string
+  /** From the description's `**Priority:** High` line, which the bot writes; '' when it has none. */
+  priority: Priority | ''
   group: Group
   source: string
   link: string
@@ -18,6 +21,8 @@ export type Card = {
 export type Pick = { n: number; label: string }
 
 const ACCEPT_QUESTION = 'Accept this card'
+const PRIORITY_LINE = /^(?:\*\*)?Priority:?(?:\*\*)?:?\s*(high|medium|low)\b/im
+const RANK = { high: 0, medium: 1, low: 2, '': 3 }
 const SOURCES: [host: string, name: string][] = [
   ['mail.google.com', 'Mail'],
   ['atlassian.net', 'Jira'],
@@ -39,6 +44,7 @@ export function simplify(item: any): Card {
     version: item.version ?? 0,
     title: category ? fullTitle.slice(cut + 2) : fullTitle,
     category,
+    priority: (PRIORITY_LINE.exec(item.description ?? '')?.[1].toLowerCase() ?? '') as Priority | '',
     group: !needsYou ? 'doing' : ask.startsWith(ACCEPT_QUESTION) ? 'triage' : 'decide',
     source: SOURCES.find(([host]) => link.includes(host))?.[1] ?? (link ? 'Link' : ''),
     link,
@@ -48,6 +54,9 @@ export function simplify(item: any): Card {
     description: item.description ?? ''
   }
 }
+
+/** Highest priority first; cards of one priority keep the order they came in (newest change first). */
+export const byPriority = (cards: Card[]): Card[] => [...cards].sort((a, b) => RANK[a.priority] - RANK[b.priority])
 
 /** The answer line the bot's cards skill applies: `Cards: #3 Actionable; #5 Reject`. */
 export function answerText(picks: Pick[]): string {

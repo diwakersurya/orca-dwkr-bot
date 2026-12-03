@@ -7,6 +7,8 @@ export type SetupStatus = {
   bot: string
   /** The cards skill is in the bot's home folder. */
   skill: boolean
+  /** That skill differs from the one this plugin ships: Save and update replaces it. */
+  skillOld: boolean
   mail: AutomationState
   poll: AutomationState
   /** What Settings currently asks for, in plain words; '' = off. */

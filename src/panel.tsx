@@ -5,8 +5,6 @@ import {
   Box,
   Button,
   Callout,
-  Card as CardBox,
-  Collapsible,
   EmptyState,
   Heading,
   IconButton,
@@ -18,9 +16,9 @@ import {
   plugin,
   read,
   Row,
-  Select,
   set,
   settings,
+  shell,
   Skeleton,
   Stack,
   Switch,
@@ -30,7 +28,7 @@ import {
   update,
   type PanelContext
 } from 'orca'
-import type { Card, Group } from './cards'
+import { byPriority, type Card, type Group, type Priority } from './cards'
 import type { SetupStatus } from './protocol'
 
 const SECTIONS: [Group, string][] = [
@@ -40,14 +38,15 @@ const SECTIONS: [Group, string][] = [
 ]
 /** Colour icons are the plugin's own files (assets/*.png, drawn as the .svg beside each): Orca's built-in icons are one-colour glyphs. */
 // ponytail: Image's smallest size is 40px, so a fixed Box sets the icon size.
-const icon = (name: string) => (
-  <Box width={24} height={24} shrink={false}>
-    <Image src={`assets/${name}.png`} alt="" size="full" />
+const icon = (name: string, alt = '') => (
+  <Box width={20} height={20} shrink={false}>
+    <Image src={`assets/${name}.png`} alt={alt} size="full" />
   </Box>
 )
 const SOURCE_ICONS = ['mail', 'jira', 'slack', 'link']
+const PRIORITIES: Record<Priority, string> = { high: 'High priority', medium: 'Medium priority', low: 'Low priority' }
 const SNOOZES = [
-  { value: '300000', label: '5 minutes' },
+  { value: '300000', label: '5 min' },
   { value: '3600000', label: '1 hour' },
   { value: '86400000', label: '1 day' },
   { value: '604800000', label: '1 week' }
@@ -57,9 +56,13 @@ const CLEAR = 'Clear'
 const UNDO_MS = 8_000
 const REFRESH_MS = 60_000
 
-/** null until the worker first answers; a failed refresh keeps the last cards on screen. */
-const cards = atom<Card[] | null>(null)
-const botName = atom('')
+/**
+ * null until the worker has answered once. Kept across panel runs: reading the cards takes two or
+ * three seconds (each `orca` call the worker makes is about one), so the board opens with the last
+ * cards and then refreshes. A failed refresh keeps them on screen.
+ */
+const cards = atom<Card[] | null>('cards', null, { persist: 'plugin' })
+const botName = atom('botName', '', { persist: 'plugin' })
 const status = atom<SetupStatus | null>(null)
 const tab = atom('board')
 /** The Setup form: the plugin's settings as text, null until read. */
@@ -67,6 +70,8 @@ const draft = atom<Record<string, string> | null>(null)
 const failure = atom('')
 const notice = atom('')
 const busy = atom(false)
+/** Card number -> the part of the card that is open: its details or its snooze choices. */
+const opened = atom<Record<string, 'details' | 'snooze'>>({})
 /** Card number -> picked label. Kept across panel runs, so closing the panel loses nothing. */
 const picks = atom<Record<string, string>>('picks', {}, { persist: 'plugin' })
 /** Card number -> what was sent, and the card version it was sent for: it counts until the bot changes the card. */
@@ -135,7 +140,12 @@ function pickSuggested(): void {
   update(picks, (current) => ({ ...Object.fromEntries(suggested), ...current }))
 }
 
+function toggle(card: Card, part: 'details' | 'snooze'): void {
+  update(opened, (current) => (current[card.n] === part ? without(card.n)(current) : { ...current, [card.n]: part }))
+}
+
 function snooze(card: Card, ms: string): void {
+  update(opened, without(card.n))
   update(snoozed, (current) => ({ ...current, [card.n]: Date.now() + Number(ms) }))
   update(picks, without(card.n))
 }
@@ -207,63 +217,66 @@ export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push({ dispose: () => (clearInterval(timer), stopClearTimer()) })
 }
 
+/** A small icon-only control of a card; `key` is also its test id. */
+const action = (key: string, glyph: 'expand' | 'collapse' | 'open-external' | 'bell' | 'close', label: string, onPress: () => unknown) => (
+  <IconButton key={key} icon={glyph} label={label} size="xs" variant="ghost" onPress={onPress} />
+)
+
 function cardView(card: Card) {
   const picked = read(picks)[card.n]
   const wasSent = sentFor(card)
+  const part = read(opened)[card.n]
+  const source = card.source.toLowerCase()
   return (
-    <CardBox key={`card-${card.n}`} title={`#${card.n} ${card.title}`} description={card.gist}>
-      <Stack gap="sm">
+    <Box key={`card-${card.n}`} border radius="md" background="card" padding="sm" gap="xs">
+      <Row gap="xs" align="center">
+        {SOURCE_ICONS.includes(source) ? icon(source, card.source) : null}
+        {card.priority ? icon(card.priority, PRIORITIES[card.priority]) : null}
+        <Box grow minWidth={0}>
+          <Text size="sm" weight="semibold">{`#${card.n} ${card.title}`}</Text>
+        </Box>
+        {card.description ? action(`details-${card.n}`, part === 'details' ? 'collapse' : 'expand', 'Details', () => toggle(card, 'details')) : null}
+        {card.link ? action(`open-${card.n}`, 'open-external', `Open in ${card.source}`, () => shell.openExternal(card.link)) : null}
+        {action(`snooze-${card.n}`, 'bell', 'Snooze', () => toggle(card, 'snooze'))}
+        {action(`clear-${card.n}`, 'close', 'Clear: close this card for good', () => clear(card))}
+      </Row>
+      {card.gist ? <Text size="xs" muted>{card.gist}</Text> : null}
+      {part === 'details' ? <Markdown content={card.description} /> : null}
+      {part === 'snooze' ? (
         <Row gap="xs" wrap align="center">
-          {SOURCE_ICONS.includes(card.source.toLowerCase()) ? icon(card.source.toLowerCase()) : null}
-          {card.source ? <Badge>{card.source}</Badge> : null}
-          {card.category ? <Badge tone={card.category === 'Actionable' ? 'warning' : 'neutral'}>{card.category}</Badge> : null}
-          {card.link ? <Link href={card.link}>Open source</Link> : null}
+          {[
+            <Text key="for" size="xs" muted>Hide for</Text>,
+            ...SNOOZES.map(({ value, label }) => (
+              <Button key={`snooze-${card.n}-${value}`} size="xs" variant="outline" onPress={() => snooze(card, value)}>{label}</Button>
+            ))
+          ]}
         </Row>
-        {card.description ? (
-          <Collapsible title="Details">
-            <Markdown content={card.description} />
-          </Collapsible>
-        ) : null}
-        {wasSent ? (
-          <Badge tone="success">{`Sent: ${wasSent}`}</Badge>
-        ) : card.replies.length ? (
-          <Stack gap="xs">
-            <Text size="xs" muted>{card.ask}</Text>
-            <Row gap="xs" wrap>
-              {card.replies.map((reply) => (
-                <Button
-                  key={`pick-${card.n}-${reply.label}`}
-                  size="sm"
-                  variant={picked === reply.label ? 'solid' : 'outline'}
-                  tone={picked === reply.label ? 'accent' : 'neutral'}
-                  icon={reply.recommended ? 'star' : undefined}
-                  tooltip={[reply.detail, reply.recommended ? `Suggested by ${bot()}` : ''].filter(Boolean).join(' · ') || undefined}
-                  onPress={() => pick(card, reply.label)}
-                >
-                  {reply.label}
-                </Button>
-              ))}
-            </Row>
-          </Stack>
-        ) : (
-          <Text size="xs" muted>{card.group === 'doing' ? `${bot()} is on it.` : card.ask}</Text>
-        )}
-        <Row gap="xs" align="center" justify="end">
-          <Select
-            key={`snooze-${card.n}`}
-            label={`Snooze card ${card.n}`}
-            labelHidden
-            placeholder="Snooze"
-            value=""
-            options={SNOOZES}
-            onChange={(ms) => snooze(card, ms)}
-          />
-          <Button key={`clear-${card.n}`} size="sm" variant="ghost" icon="close" tooltip="Close this card for good" onPress={() => clear(card)}>
-            Clear
-          </Button>
-        </Row>
-      </Stack>
-    </CardBox>
+      ) : null}
+      {/* One array: a mapped list beside other children loses its keys. */}
+      <Row gap="xs" wrap align="center">
+        {[
+          card.category ? <Badge key="category" tone={card.category === 'Actionable' ? 'warning' : 'neutral'}>{card.category}</Badge> : null,
+          wasSent ? (
+            <Badge key="sent" tone="success">{`Sent: ${wasSent}`}</Badge>
+          ) : (
+            <Text key="ask" size="xs" muted>{card.replies.length || card.group !== 'doing' ? card.ask : `${bot()} is on it.`}</Text>
+          ),
+          ...(wasSent ? [] : card.replies).map((reply) => (
+            <Button
+              key={`pick-${card.n}-${reply.label}`}
+              size="xs"
+              variant={picked === reply.label ? 'solid' : 'outline'}
+              tone={picked === reply.label ? 'accent' : 'neutral'}
+              icon={reply.recommended ? 'star' : undefined}
+              tooltip={[reply.detail, reply.recommended ? `Suggested by ${bot()}` : ''].filter(Boolean).join(' · ') || undefined}
+              onPress={() => pick(card, reply.label)}
+            >
+              {reply.label}
+            </Button>
+          ))
+        ]}
+      </Row>
+    </Box>
   )
 }
 
@@ -276,7 +289,7 @@ function boardView() {
   const working = read(busy)
   return (
     <Stack gap="md">
-      {list === null && !read(failure) ? <Skeleton shape="block" lines={4} label="Reading cards" /> : null}
+      {list === null && !read(failure) ? [1, 2, 3].map((n) => <Skeleton key={`loading-${n}`} shape="block" lines={3} label="Reading cards" />) : null}
       {undo.length ? (
         <Callout key="undo" tone="neutral" icon="delete" title="Cleared">
           <Row gap="sm" align="center" justify="between">
@@ -289,12 +302,12 @@ function boardView() {
         <EmptyState icon="check" title="No open cards" description="New mail, tickets and messages show up here as cards." />
       ) : null}
       {board.length ? (
-        <Row gap="xs" wrap>
-          <Button key="send" icon="check" disabled={!count || working} onPress={() => send(true)}>
+        <Row gap="xs" align="center">
+          <Button key="send" size="sm" icon="check" disabled={!count || working} onPress={() => send(true)}>
             {count ? `Send ${count} to ${bot()}` : `Send to ${bot()}`}
           </Button>
-          <Button key="suggested" variant="ghost" icon="star" onPress={pickSuggested}>Pick suggested</Button>
-          <Button key="unpick" variant="ghost" disabled={!count} onPress={() => set(picks, {})}>Unpick all</Button>
+          <IconButton key="suggested" icon="star" label={`Pick what ${bot()} suggests on every card`} size="sm" variant="ghost" onPress={pickSuggested} />
+          <IconButton key="unpick" icon="remove" label="Unpick all" size="sm" variant="ghost" disabled={!count} onPress={() => set(picks, {})} />
         </Row>
       ) : null}
       {asleep ? (
@@ -304,9 +317,9 @@ function boardView() {
         </Row>
       ) : null}
       {SECTIONS.map(([group, title]) => {
-        const inGroup = board.filter((card) => card.group === group)
+        const inGroup = byPriority(board.filter((card) => card.group === group))
         return inGroup.length ? (
-          <Stack key={`section-${group}`} gap="sm">
+          <Stack key={`section-${group}`} gap="xs">
             <Row gap="xs" align="center">
               {icon(group)}
               <Heading level={2}>{`${title} (${inGroup.length})`}</Heading>
@@ -369,7 +382,7 @@ function setupView() {
         label="Now"
         items={[
           { label: 'Bot', value: s.bot || 'none', tone: s.bot ? 'success' : 'danger' },
-          { label: 'Card skill in the bot', value: s.skill ? 'installed' : 'not installed', tone: s.skill ? 'success' : 'warning' }
+          { label: 'Card skill in the bot', value: !s.skill ? 'not installed' : s.skillOld ? 'older than this plugin' : 'installed', tone: s.skill && !s.skillOld ? 'success' : 'warning' }
         ]}
       />
       {toggle('mail', 'Mail to cards')}
@@ -417,6 +430,9 @@ export default function Panel() {
       {note ? <Callout tone="success" icon="check" title="Done">{note}</Callout> : null}
       {s && s.bot && !s.skill ? (
         <Callout key="needs-setup" tone="warning" icon="wrench" title="Not set up">{`${s.bot} does not make cards yet: open the Setup tab and press Set up.`}</Callout>
+      ) : null}
+      {s?.skillOld ? (
+        <Callout key="skill-old" tone="warning" icon="wrench" title="Update the bot">{`${s.bot} still follows the card rules of an older version of this plugin: open the Setup tab and press Save and update.`}</Callout>
       ) : null}
       <Tabs label="Cards" value={read(tab)} onChange={(value) => set(tab, value)}>
         <Tab value="board" label="Board" icon="layers">{boardView()}</Tab>

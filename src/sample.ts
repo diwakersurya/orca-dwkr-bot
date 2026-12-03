@@ -8,9 +8,9 @@ const accept = [
 ]
 
 export const SAMPLE: Card[] = [
-  { n: 3, version: 2, title: 'Review the pull request', category: 'Actionable', group: 'triage', source: 'Slack', link: 'https://slack.com/app_redirect?channel=C1', gist: 'A review was promised for tomorrow.', ask: 'Accept this card, and as what?', replies: accept, description: '**From:** Slack DM' },
-  { n: 7, version: 4, title: 'Ticket in implementation', category: 'Actionable', group: 'decide', source: 'Jira', link: 'https://example.atlassian.net/browse/CO-1', gist: 'Pick what to do.', ask: 'Which action should I take?', replies: [{ label: 'Comment on the ticket', recommended: true }, { label: 'Nothing for now' }], description: '' },
-  { n: 9, version: 1, title: 'Plain note', category: 'Info', group: 'doing', source: '', link: '', gist: '', ask: '', replies: [], description: '' }
+  { n: 3, version: 2, title: 'Review the pull request', category: 'Actionable', priority: 'medium', group: 'triage', source: 'Slack', link: 'https://slack.com/app_redirect?channel=C1', gist: 'A review was promised for tomorrow.', ask: 'Accept this card, and as what?', replies: accept, description: '**From:** Slack DM' },
+  { n: 7, version: 4, title: 'Ticket in implementation', category: 'Actionable', priority: 'high', group: 'decide', source: 'Jira', link: 'https://example.atlassian.net/browse/CO-1', gist: 'Pick what to do.', ask: 'Which action should I take?', replies: [{ label: 'Comment on the ticket', recommended: true }, { label: 'Nothing for now' }], description: '' },
+  { n: 9, version: 1, title: 'Plain note', category: 'Info', priority: '', group: 'doing', source: '', link: '', gist: '', ask: '', replies: [], description: '' }
 ]
 
 export const STATUS: SetupStatus = {
@@ -19,5 +19,6 @@ export const STATUS: SetupStatus = {
   mail: 'on',
   poll: 'off',
   sources: { mail: 'subject has "urgent"', jira: 'example.atlassian.net', slack: 'U012ABCDEF', hours: '9:00 to 19:00, Monday to Friday' },
+  skillOld: false,
   problems: []
 }
