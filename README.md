@@ -4,7 +4,7 @@ Site: https://diwakersurya.github.io/orca-dwkr-bot/
 
 An Orca plugin. One of your Orca bots watches your mail, Jira and Slack and turns
 what needs you into **cards**. The **Cards** panel in Orca's right sidebar shows every open card on
-one screen. Pick an action on a card and send it: from then on the bot carries it out with you in
+one screen. Press an action on a card: it goes to the bot at once, and from then on the bot carries it out with you in
 its own chat (a Slack reply, a Jira comment, a mail draft, an agent on your code) and marks the card
 done. Acknowledge, snooze or clear the rest right there, without the bot.
 
@@ -20,8 +20,8 @@ mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pic
   medium, low), a label saying *Actionable* or *Info* (the bot decides both), a gist, and small icon
   buttons for details, opening the source, snooze and clear.
 - **Actions**: an actionable card comes with the actions that fit it as buttons (the bot's
-  suggestion has a star). Pick one per card, or *Pick suggested*, then **Send** them all at once.
-  Only this starts the bot.
+  suggestion has a star). Press one and it goes to the bot at once: there is no separate
+  Send. Only this starts the bot.
 - **In hand**: a sent card is the bot's. It does the work in its own chat, asks you there when it
   needs something (the text of a message to approve, a name), and marks the card done at the end.
   The panel shows that the bot needs you, with a button that opens that chat.
@@ -93,7 +93,7 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
   action should I take?") or is no longer in Needs you. Pause is the item status Waiting with a note
   that starts "Paused"; Pause and Resume are sent to the bot at once, as their own short run.
 - Acknowledge and Clear hide the card in the panel at once and start no bot run. Orca lets only a
-  bot close an item, so the next Send names those cards and the bot closes them then. Until then the
+  bot close an item, so the next action you send names those cards and the bot closes them then. Until then the
   item stays open in Orca's own list. A card closed here comes back if the bot changes it later
   (something new on the same thread).
 - `bin/cards-allow.sh` runs before each shell command of the bot (a Claude Code `PreToolUse` hook)
@@ -123,7 +123,7 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
   (`orca orchestration send` needs an agent terminal). Picks go through a one-time automation
   instead.
 - **"Only a bot writes items".** A plugin cannot close a card in Orca. Sending every Clear to the bot
-  cost a bot run each time, so the panel now hides the card itself and the next Send asks the bot to
+  cost a bot run each time, so the panel now hides the card itself and the next action you send asks the bot to
   close it.
 - **The bot asks "Allow Bash?" for every card it touches** ("A variable in braces in this command
   can't be checked before it runs"). Orca tells a bot to spell its CLI `"${ORCA_CLI_COMMAND:-orca}"`,

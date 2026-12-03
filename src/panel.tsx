@@ -80,8 +80,6 @@ const notice = atom('')
 const busy = atom(false)
 /** Card number -> the part of the card that is open: its details or its snooze choices. */
 const opened = atom<Record<string, 'details' | 'snooze'>>({})
-/** Card number -> picked label. Kept across panel runs, so closing the panel loses nothing. */
-const picks = atom<Record<string, string>>('picks', {}, { persist: 'plugin' })
 /**
  * Card number -> what was sent, the card version it was sent for, and when. It counts until the bot
  * changes the card, or for SENT_MS when it never does (its run failed or was refused): then the
@@ -115,10 +113,10 @@ const isSnoozed = (card: Card) => read(snoozed)[card.n] > Date.now()
 // ponytail: up to 0.3.2 a Clear was a sent pick; one the bot never applied still counts as closed here. Drop this fallback once no such record can be left.
 const closedAs = (card: Card) => read(resolved)[card.n] ?? (read(sent)[card.n]?.label === CLEAR ? read(sent)[card.n] : undefined)
 const isResolved = (card: Card) => closedAs(card)?.version === card.version
-/** The section a card shows in. A Pause or Resume just sent counts at once, before the bot has applied it. */
+/** The section a card shows in. What was just sent counts at once, before the bot has applied it: an action or Resume puts the card in hand, Pause aside. */
 const groupOf = (card: Card): Group => {
   const told = sentFor(card)
-  return told === PAUSE ? 'paused' : told === RESUME ? 'doing' : card.group
+  return told === PAUSE ? 'paused' : told ? 'doing' : card.group
 }
 /** An actionable card whose action has not been sent yet. */
 const pickable = (card: Card) => card.group === 'decide' && card.replies.length > 0 && !sentFor(card)
@@ -159,19 +157,6 @@ async function runSetup(request: () => Promise<SetupStatus>, done: string): Prom
 
 const without = (n: number) => ({ [n]: _gone, ...rest }: Record<string, any>) => rest
 
-function pick(card: Card, label: string): void {
-  set(notice, '')
-  update(picks, (current) => (current[card.n] === label ? without(card.n)(current) : { ...current, [card.n]: label }))
-}
-
-function pickSuggested(): void {
-  const suggested = onBoard().filter(pickable).flatMap((card) => {
-    const reply = card.replies.find((r) => r.recommended)
-    return reply ? [[card.n, reply.label]] : []
-  })
-  update(picks, (current) => ({ ...Object.fromEntries(suggested), ...current }))
-}
-
 function toggle(card: Card, part: 'details' | 'snooze'): void {
   update(opened, (current) => (current[card.n] === part ? without(card.n)(current) : { ...current, [card.n]: part }))
 }
@@ -179,14 +164,12 @@ function toggle(card: Card, part: 'details' | 'snooze'): void {
 function snooze(card: Card, ms: string): void {
   update(opened, without(card.n))
   update(snoozed, (current) => ({ ...current, [card.n]: Date.now() + Number(ms) }))
-  update(picks, without(card.n))
 }
 
 /** Closes the card here, at once. Nothing is sent to the bot for it. */
 function resolve(card: Card, label: string): void {
   set(notice, '')
   update(resolved, (current) => ({ ...current, [card.n]: { label, version: card.version } }))
-  update(picks, without(card.n))
   update(opened, without(card.n))
   update(undoable, (current) => [...current.filter((n) => n !== card.n), card.n])
   stopUndoTimer()
@@ -199,14 +182,6 @@ function undoResolve(): void {
   const back = read(undoable)
   update(resolved, (current) => Object.fromEntries(Object.entries(current).filter(([n]) => !back.includes(Number(n)))))
   set(undoable, [])
-}
-
-/** The picks that still match a card on the board with that button. */
-function chosen(): { card: Card; label: string }[] {
-  const picked = read(picks)
-  return onBoard()
-    .filter((card) => pickable(card) && card.replies.some((r) => r.label === picked[card.n]))
-    .map((card) => ({ card, label: picked[card.n] }))
 }
 
 /**
@@ -234,15 +209,12 @@ async function deliver(answers: { card: Card; label: string }[], done: string): 
   }
 }
 
-/** Sends the picked actions. From then on a card is the bot's: the rest happens in the bot's own chat. */
-async function send(): Promise<void> {
-  const answers = chosen()
-  if (await deliver(answers, `Sent ${answers.length} to ${bot()}. The cards move within a minute or two.`)) set(picks, {})
-}
-
-/** Pause and Resume go to the bot at once: it is the one working on the card. */
+/** A press on an action, on Pause or on Resume goes to the bot at once, as one short run. There is no separate Send. */
 const tell = (card: Card, label: string) =>
-  deliver([{ card, label }], label === PAUSE ? `Told ${bot()} to put #${card.n} aside.` : `Told ${bot()} to pick #${card.n} up again.`)
+  deliver(
+    [{ card, label }],
+    label === PAUSE ? `Told ${bot()} to put #${card.n} aside.` : label === RESUME ? `Told ${bot()} to pick #${card.n} up again.` : `Sent #${card.n} to ${bot()}: ${label}. It carries on in its chat.`
+  )
 
 async function openChat(card: Card): Promise<void> {
   try {
@@ -274,7 +246,6 @@ const action = (key: string, glyph: 'expand' | 'collapse' | 'open-external' | 'b
 )
 
 function cardView(card: Card) {
-  const picked = read(picks)[card.n]
   const wasSent = sentFor(card)
   const part = read(opened)[card.n]
   const source = card.source.toLowerCase()
@@ -335,11 +306,11 @@ function cardView(card: Card) {
             <Button
               key={`pick-${card.n}-${reply.label}`}
               size="xs"
-              variant={picked === reply.label ? 'solid' : 'outline'}
-              tone={picked === reply.label ? 'accent' : 'neutral'}
+              variant="outline"
+              disabled={read(busy)}
               icon={reply.recommended ? 'star' : undefined}
-              tooltip={[reply.detail, reply.recommended ? `Suggested by ${bot()}` : ''].filter(Boolean).join(' · ') || undefined}
-              onPress={() => pick(card, reply.label)}
+              tooltip={[`Sends this to ${bot()} now`, reply.detail, reply.recommended ? `Suggested by ${bot()}` : ''].filter(Boolean).join(' · ')}
+              onPress={() => tell(card, reply.label)}
             >
               {reply.label}
             </Button>
@@ -355,8 +326,6 @@ function boardView() {
   const board = onBoard()
   const asleep = (list ?? []).filter((card) => isSnoozed(card) && !isResolved(card)).length
   const undo = read(undoable)
-  const count = chosen().length
-  const working = read(busy)
   return (
     <Stack gap="md">
       {list === null && !read(failure) ? [1, 2, 3].map((n) => <Skeleton key={`loading-${n}`} shape="block" lines={3} label="Reading cards" />) : null}
@@ -370,15 +339,6 @@ function boardView() {
       ) : null}
       {list && !board.length ? (
         <EmptyState icon="check" title="No open cards" description="New mail, tickets and messages show up here as cards." />
-      ) : null}
-      {board.length ? (
-        <Row gap="xs" align="center">
-          <Button key="send" size="sm" icon="check" disabled={!count || working} onPress={() => send()}>
-            {count ? `Send ${count} to ${bot()}` : `Send to ${bot()}`}
-          </Button>
-          <IconButton key="suggested" icon="star" label={`Pick what ${bot()} suggests on every card`} size="sm" variant="ghost" onPress={pickSuggested} />
-          <IconButton key="unpick" icon="remove" label="Unpick all" size="sm" variant="ghost" disabled={!count} onPress={() => set(picks, {})} />
-        </Row>
       ) : null}
       {asleep ? (
         <Row key="asleep" gap="sm" align="center">

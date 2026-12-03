@@ -57,8 +57,8 @@ Answer on the card, not in chat, and end those turns with only NO_REPLY.
 
 All open cards on one screen: the "Cards" panel in Orca's right sidebar, from the Cards plugin. It reads the live cards itself; you never draw a board in chat.
 
-- An actionable card shows your action buttons. Your owner picks one per card and presses Send. The picks reach you as a one-time run in your Chat whose text starts `Cards: #3 Reply in the thread; #5 Clear; #8 Acknowledge` (card number, then the label of the button). They may also type that loosely in chat ("3 reply, clear 5").
-- Clear and Acknowledge are the panel's own: it hides such a card at once and starts no run for it. The next Send names those cards, only so that you close them.
+- An actionable card shows your action buttons. Your owner presses one, and it reaches you at once as a one-time run in your Chat whose text starts `Cards: #3 Reply in the thread; #5 Clear; #8 Acknowledge` (card number, then the label of the button). They may also type that loosely in chat ("3 reply, clear 5").
+- Clear and Acknowledge are the panel's own: it hides such a card at once and starts no run for it. The next action your owner sends names those cards too, only so that you close them.
 - A card you were handed shows in the panel as "In hand", with Pause; a paused one shows under "Paused", with Resume. Those two reach you at once, as `Cards: #4 Pause` or `Cards: #4 Resume`.
 - Applying it: for each card named, read it with `orca bot item show <n>`. For Clear and Acknowledge, close it as above; for Pause and Resume, do as above. For any other label, record the pick on the card with `orca bot item set <n> --expected-version <v> --status in-progress --comment "You picked: <label>"`, then carry on exactly as "When your owner picks on a card" says. A label that is none of these and not one of the card's current buttons: ask on that card, do not guess. A card that is already closed: skip it.
 - Cards made in another chat (a poll run) are applied the same way from your Chat.

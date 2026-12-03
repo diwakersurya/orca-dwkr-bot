@@ -4,7 +4,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import { SAMPLE, STATUS } from './sample'
 
-test('closes cards here, and sends only the picked actions to the bot', async () => {
+test('closes cards here, and sends an action to the bot when it is pressed', async () => {
   const sentPicks: unknown[] = []
   const openedChats: unknown[] = []
   // Stands in for src/worker.ts: what each plugin.request answers.
@@ -71,10 +71,9 @@ test('closes cards here, and sends only the picked actions to the bot', async ()
   assert.equal(view.find({ text: 'For your information (1)' }), null)
   assert.deepEqual(sentPicks, [])
 
-  // Only a picked action starts the bot; the cards closed here ride along for it to close.
-  await view.press({ testId: 'suggested' })
+  // Pressing an action sends it at once: there is no Send button. The cards closed here ride along for the bot to close.
+  assert.equal(view.find({ testId: 'send' }), null)
   await view.press({ testId: 'pick-7-Agent triages it' })
-  await view.press({ text: 'Send 1 to ranger' })
   assert.deepEqual(sentPicks, [
     { n: 7, label: 'Agent triages it' },
     { n: 3, label: 'Clear' },
@@ -82,6 +81,8 @@ test('closes cards here, and sends only the picked actions to the bot', async ()
   ])
   assert.ok(view.find({ text: 'Sent: Agent triages it' }))
   assert.equal(view.find({ testId: 'pick-7-Comment on the ticket' }), null)
+  // Sent, so the card is the bot's from now on.
+  assert.ok(view.find({ text: 'In hand (2)' }))
 
   // The Setup form saves into the plugin's settings.
   await view.select({ label: 'Cards' }, 'setup')
