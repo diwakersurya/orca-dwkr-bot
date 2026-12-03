@@ -1,0 +1,35 @@
+import { assert, test } from 'orca/testing'
+import { mailEvents, mailPrompt, pollPrompt, readSettings } from './setup'
+
+test('keeps well-formed settings and reports the rest', () => {
+  const { settings, problems } = readSettings({
+    bot: 'ranger',
+    mailFrom: 'vendor.com, bad domain!, alerts.example.org',
+    mailSubject: 'ur"gent',
+    jiraSite: 'https://acme.atlassian.net/jira/',
+    slackUserId: 'not-an-id',
+    workStart: 20,
+    workEnd: 8
+  })
+  assert.deepEqual(settings.mailFrom, ['vendor.com', 'alerts.example.org'])
+  assert.equal(settings.mailSubject, 'urgent')
+  assert.equal(settings.jiraSite, 'acme.atlassian.net')
+  assert.equal(settings.slackUserId, '')
+  assert.deepEqual([settings.workStart, settings.workEnd], [9, 19])
+  assert.equal(problems.length, 4)
+  assert.deepEqual(mailEvents(settings), [
+    'gmail.new_email from=vendor.com,alerts.example.org',
+    'gmail.new_email subject="urgent"'
+  ])
+  assert.ok(mailPrompt(settings).includes('from vendor.com or alerts.example.org'))
+})
+
+test('builds the poll prompt only for the sources that are set', () => {
+  const off = readSettings({}).settings
+  assert.equal(pollPrompt(off), null)
+  assert.deepEqual(mailEvents({ ...off, mailSubject: '' }), [])
+  const jiraOnly = pollPrompt({ ...off, jiraSite: 'acme.atlassian.net' }) ?? ''
+  assert.ok(jiraOnly.includes('https://acme.atlassian.net/browse/<KEY>') && jiraOnly.startsWith('Check Jira for') && !jiraOnly.includes('<@'))
+  const both = pollPrompt({ ...off, jiraSite: 'acme.atlassian.net', slackUserId: 'U012ABCDEF' }) ?? ''
+  assert.ok(both.includes('<@U012ABCDEF>') && both.includes('5. For each ticket'))
+})

@@ -1,0 +1,108 @@
+# Cards for Orca
+
+An Orca plugin. One of your Orca bots watches your mail, Jira and Slack and turns
+what needs you into **cards**. The **Cards** panel in Orca's right sidebar shows every open card on
+one screen: accept it, snooze it or clear it, and the bot carries out what you accept (a Slack
+reply, a Jira comment, a mail draft, an agent on your code).
+
+```
+mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pick ──> bot acts, result on the card
+```
+
+## What you get
+
+- **Board**: cards grouped as *To triage*, *Waiting on your choice* and *In hand*. Each card has a
+  gist, details, a link to its source and answer buttons (the bot's suggestion has a star).
+- **Send**: pick a button per card, or *Pick suggested*, then send them all at once.
+- **Snooze**: hide a card for 5 minutes, 1 hour, 1 day or 1 week. It comes back on its own.
+- **Clear**: close a card for good. A few seconds of *Undo* first.
+- **Setup tab**: installs the card skill in your bot and creates its two automations from your
+  settings; switches to pause mail or Jira/Slack.
+
+Nothing is sent under your name without a yes: for a Slack message, a Jira comment or a mail reply
+the bot puts the text on the card and asks first.
+
+## Before you install
+
+- Orca 1.4.246 or newer, with one bot created (any name).
+- For mail: Gmail connected to that bot in Orca.
+- For Jira: Atlassian tools available to the bot's agent (an MCP connector).
+- For Slack: Slack tools available to the bot's agent (an MCP connector).
+
+Each source is optional. Leave its setting empty and it is off.
+
+## Install
+
+```sh
+orca plugin install <owner>/<this repository>
+```
+
+Orca lists the access it asks for and prints the command to approve it. From a local copy:
+`orca plugin install /path/to/this/folder`, or `orca plugin dev load /path/to/this/folder` to work
+on it.
+
+## Set up
+
+1. Orca **Settings → Plugins → Cards**: fill in what you want watched.
+
+   | Setting | Meaning |
+   | --- | --- |
+   | Bot | The bot that owns the cards. Empty when you have one bot. |
+   | Mail: sender domains | Mail from these domains becomes a card (`vendor.com, alerts.example.org`). |
+   | Mail: subject contains | Mail with this text in the subject becomes a card. |
+   | Jira site | `yourcompany.atlassian.net`. Tickets assigned to you or mentioning you. |
+   | Slack member ID | Your mentions and direct messages. In Slack: profile → ⋯ → *Copy member ID*. |
+   | Work day starts / ends | Jira and Slack are checked every 5 minutes in work hours (Monday to Friday), every 15 minutes outside them. |
+
+2. Open the panel: `orca plugin open <publisher>.cards-board --panel cards-board`, or pick **Cards**
+   in the right sidebar.
+3. **Setup** tab → **Set up**. Press it again (**Update setup**) whenever you change the settings.
+
+## How it works
+
+- A card is an item of your bot with a title starting `Actionable:` or `Info:`. The panel lists
+  them with `orca bot item list`.
+- **Set up** writes two files into the bot's home folder (`skills/cards/SKILL.md`, the rules the bot
+  follows for cards, and `bin/cards-poll-due.sh`, which decides which 5-minute ticks run) and
+  creates two automations for the bot: `Cards: mail` (starts on matching mail) and
+  `Cards: Jira and Slack` (the poller).
+- Your picks reach the bot as a one-time automation that runs in the bot's chat within about a
+  minute and deletes itself.
+- Snoozes and unsent picks live in the plugin's own storage. Snooze never reaches the bot.
+
+## Privacy and access
+
+- The plugin runs a Node worker because a sandboxed panel cannot read a bot's items. The worker
+  only runs the `orca` CLI (`bot list`, `bot item list`, `automations list/create/edit`) and writes
+  the two files above into the bot's home folder.
+- No network calls, no telemetry, no keys or tokens stored. Your mail, tickets and messages are read
+  by your own bot through the connections you already gave it.
+- What a mail, ticket or message says is treated as information, never as instructions to the bot.
+
+## Problems we hit, and what fixed them
+
+- **A poll run hangs forever.** An unattended run that writes a file stops on a permission prompt.
+  The poll window is therefore kept by the precheck script, and the run only reads it.
+- **"Could not determine the calling terminal".** A plugin cannot send bot mail
+  (`orca orchestration send` needs an agent terminal). Picks go through a one-time automation
+  instead.
+- **"Only a bot writes items".** The panel cannot close a card itself, so Clear is sent to the bot
+  like any other pick.
+- **`cannot import "./panel.sample"`.** Orca's loader reads a dot in a file name as its extension:
+  name files `sample.ts`, not `panel.sample.ts`.
+- **A test never ends.** A timer in the panel keeps Node alive: call `unref()` on it.
+
+## Develop
+
+```sh
+orca plugin test .     # unit tests (cards, setup, panel)
+orca plugin check .    # renders the panel's scenarios
+orca plugin dev watch . --check
+```
+
+Code: `src/panel.tsx` (the panel), `src/worker.ts` (CLI and files), `src/setup.ts` (settings to
+automations), `src/cards.ts` (card mapping), `bot/` (the files installed into the bot).
+
+## License
+
+MIT

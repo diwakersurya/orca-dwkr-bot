@@ -1,0 +1,23 @@
+// Made-up cards for the panel's check and test.
+import type { Card } from './cards'
+import type { SetupStatus } from './protocol'
+
+const accept = [
+  { label: 'Actionable', detail: 'I will offer actions next', recommended: true },
+  { label: 'Informational', detail: 'Keep as a note, nothing to do' }
+]
+
+export const SAMPLE: Card[] = [
+  { n: 3, version: 2, title: 'Review the pull request', category: 'Actionable', group: 'triage', source: 'Slack', link: 'https://slack.com/app_redirect?channel=C1', gist: 'A review was promised for tomorrow.', ask: 'Accept this card, and as what?', replies: accept, description: '**From:** Slack DM' },
+  { n: 7, version: 4, title: 'Ticket in implementation', category: 'Actionable', group: 'decide', source: 'Jira', link: 'https://example.atlassian.net/browse/CO-1', gist: 'Pick what to do.', ask: 'Which action should I take?', replies: [{ label: 'Comment on the ticket', recommended: true }, { label: 'Nothing for now' }], description: '' },
+  { n: 9, version: 1, title: 'Plain note', category: 'Info', group: 'doing', source: '', link: '', gist: '', ask: '', replies: [], description: '' }
+]
+
+export const STATUS: SetupStatus = {
+  bot: 'ranger',
+  skill: true,
+  mail: 'on',
+  poll: 'off',
+  sources: { mail: 'subject has "urgent"', jira: 'example.atlassian.net', slack: 'U012ABCDEF', hours: '9:00 to 19:00, Monday to Friday' },
+  problems: []
+}

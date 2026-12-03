@@ -1,0 +1,92 @@
+{
+  "manifestVersion": 2,
+  "id": "cards-board",
+  "name": "Cards",
+  "version": "0.2.0",
+  "description": "An Orca bot turns your mail, Jira tickets and Slack mentions into cards. This panel shows them on one screen: accept, snooze or clear each one, and the bot carries out what you accept.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "cards-board",
+        "title": "Cards",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "bot",
+        "title": "Bot",
+        "description": "Name of the Orca bot that owns the cards. Leave empty when this computer has one bot.",
+        "type": "string",
+        "default": "",
+        "maxLength": 64
+      },
+      {
+        "key": "mailFrom",
+        "title": "Mail: sender domains",
+        "description": "New mail from these domains becomes a card. Comma separated, for example vendor.com, alerts.example.org. Needs Gmail connected to the bot.",
+        "type": "string",
+        "default": "",
+        "maxLength": 300,
+        "placeholder": "vendor.com"
+      },
+      {
+        "key": "mailSubject",
+        "title": "Mail: subject contains",
+        "description": "New mail with this text in its subject becomes a card. Empty: off.",
+        "type": "string",
+        "default": "urgent",
+        "maxLength": 80
+      },
+      {
+        "key": "jiraSite",
+        "title": "Jira site",
+        "description": "Tickets assigned to you or mentioning you become cards. Empty: off. The bot's agent needs Atlassian tools (an MCP connector).",
+        "type": "string",
+        "default": "",
+        "maxLength": 120,
+        "placeholder": "yourcompany.atlassian.net"
+      },
+      {
+        "key": "slackUserId",
+        "title": "Slack member ID",
+        "description": "Your mentions and direct messages become cards. Empty: off. In Slack: your profile, the three dots, Copy member ID. The bot's agent needs Slack tools (an MCP connector).",
+        "type": "string",
+        "default": "",
+        "maxLength": 20,
+        "placeholder": "U012ABCDEF"
+      },
+      {
+        "key": "workStart",
+        "title": "Work day starts (hour)",
+        "description": "Jira and Slack are checked every 5 minutes in work hours, Monday to Friday, and every 15 minutes outside them.",
+        "type": "integer",
+        "default": 9,
+        "minimum": 0,
+        "maximum": 23
+      },
+      {
+        "key": "workEnd",
+        "title": "Work day ends (hour)",
+        "type": "integer",
+        "default": 19,
+        "minimum": 1,
+        "maximum": 24
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

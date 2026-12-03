@@ -1,0 +1,152 @@
+// The plugin's worker: the only part that can reach Orca's CLI and the bot's home folder.
+// It reads the bot's live cards, hands the owner's picks to the bot, and sets the bot up
+// (skill, poll script, the two automations) from the plugin's settings.
+import { execFile } from 'node:child_process'
+import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { answerText, simplify, validPicks } from './cards'
+import type { AutomationState, SetupStatus } from './protocol'
+import { MAIL_NAME, POLL_NAME, POLL_SCRIPT, mailEvents, mailPrompt, pollPrompt, readSettings, type Settings } from './setup'
+
+const ORCA = process.env.ORCA_CLI_COMMAND || 'orca'
+const run = promisify(execFile)
+
+const fail = (code: string, message: string) => Object.assign(new Error(message), { code })
+
+async function orcaCli(args: string[]): Promise<string> {
+  try {
+    const { stdout } = await run(ORCA, args, { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 })
+    return stdout
+  } catch (error: any) {
+    const why = String(error?.stderr || error?.message || error).trim().slice(0, 300)
+    throw fail('orca_cli_failed', `orca ${args.slice(0, 2).join(' ')} failed: ${why}`)
+  }
+}
+
+const orcaJson = async (args: string[]) => JSON.parse(await orcaCli([...args, '--json'])).result ?? {}
+const exists = (path: string) => access(path).then(() => true, () => false)
+// ponytail: Orca keeps a bot's home here; read it from Orca instead if `orca bot list` starts printing it.
+const homeOf = (bot: string) => join(homedir(), '.orca', 'bots', bot)
+const botFile = (name: string) => readFile(new URL(`../bot/${name}`, import.meta.url), 'utf8')
+
+type Bot = { id: string; name: string }
+type Automation = { id: string; name: string; enabled: boolean; bot?: { botId: string } }
+
+export default function activate(orca: OrcaWorkerApi): void {
+  const settings = async () => readSettings(await orca.settings.get())
+
+  /** The bot named in Settings, or the only bot on this computer. */
+  async function ownerBot(wanted: string): Promise<Bot> {
+    const bots: Bot[] = (await orcaJson(['bot', 'list'])).bots ?? []
+    const bot = wanted ? bots.find((b) => b.name === wanted) : bots.length === 1 ? bots[0] : undefined
+    if (bot) return bot
+    if (wanted) throw fail('no_bot', `No bot named "${wanted}" on this computer. Fix the name in Settings, Plugins, Cards.`)
+    throw fail('no_bot', bots.length
+      ? 'This computer has more than one bot: name the one that owns the cards in Settings, Plugins, Cards.'
+      : 'No Orca bot on this computer yet. Create one in Orca, then open this panel again.')
+  }
+
+  async function automationsOf(bot: Bot): Promise<{ mail?: Automation; poll?: Automation }> {
+    const all: Automation[] = (await orcaJson(['automations', 'list'])).automations ?? []
+    const mine = all.filter((a) => a.bot?.botId === bot.id)
+    return { mail: mine.find((a) => a.name === MAIL_NAME), poll: mine.find((a) => a.name === POLL_NAME) }
+  }
+
+  async function status(): Promise<SetupStatus> {
+    const { settings: s, problems } = await settings()
+    const state = (a: Automation | undefined, wanted: boolean): AutomationState =>
+      !a ? 'none' : a.enabled && wanted ? 'on' : 'off'
+    const sources = {
+      mail: [s.mailFrom.length ? `from ${s.mailFrom.join(', ')}` : '', s.mailSubject ? `subject has "${s.mailSubject}"` : ''].filter(Boolean).join(' or '),
+      jira: s.jiraSite,
+      slack: s.slackUserId,
+      hours: `${s.workStart}:00 to ${s.workEnd}:00, Monday to Friday`
+    }
+    try {
+      const bot = await ownerBot(s.bot)
+      const { mail, poll } = await automationsOf(bot)
+      return {
+        bot: bot.name,
+        skill: await exists(join(homeOf(bot.name), 'skills', 'cards', 'SKILL.md')),
+        mail: state(mail, mailEvents(s).length > 0),
+        poll: state(poll, pollPrompt(s) !== null),
+        sources,
+        problems
+      }
+    } catch (error: any) {
+      return { bot: '', skill: false, mail: 'none', poll: 'none', sources, problems: [...problems, error.message] }
+    }
+  }
+
+  /** Creates the automation, or updates the one already there; with nothing to watch, pauses it. */
+  async function ensure(bot: Bot, existing: Automation | undefined, name: string, prompt: string | null, extra: string[]) {
+    if (!prompt) {
+      if (existing?.enabled) await orcaCli(['automations', 'edit', existing.id, '--disabled'])
+    } else if (existing) {
+      await orcaCli(['automations', 'edit', existing.id, '--prompt', prompt, ...extra])
+    } else {
+      await orcaCli(['automations', 'create', '--name', name, '--bot', bot.name, '--prompt', prompt, ...extra])
+    }
+  }
+
+  async function apply(s: Settings): Promise<void> {
+    const bot = await ownerBot(s.bot)
+    const home = homeOf(bot.name)
+    if (!(await exists(home))) throw fail('no_bot_home', `The home folder of bot "${bot.name}" was not found at ${home}.`)
+    for (const dir of ['skills/cards', 'bin', 'state']) await mkdir(join(home, dir), { recursive: true })
+    await writeFile(join(home, 'skills', 'cards', 'SKILL.md'), await botFile('SKILL.md'))
+    const script = join(home, 'bin', POLL_SCRIPT)
+    await writeFile(script, await botFile(POLL_SCRIPT))
+    await chmod(script, 0o755)
+
+    const { mail, poll } = await automationsOf(bot)
+    const events = mailEvents(s)
+    await ensure(bot, mail, MAIL_NAME, events.length ? mailPrompt(s) : null, events.flatMap((rule) => ['--on', rule]))
+    await ensure(bot, poll, POLL_NAME, pollPrompt(s), [
+      '--trigger', '*/5 * * * *',
+      '--precheck', `sh "${script}" ${s.workStart} ${s.workEnd}`
+    ])
+  }
+
+  orca.panels.handle('cards.list', async () => {
+    const bot = await ownerBot((await settings()).settings.bot)
+    const items: any[] = (await orcaJson(['bot', 'item', 'list', '--bot', bot.name, '--limit', '100'])).items ?? []
+    // Only cards (titles "Actionable: …" / "Info: …"); the bot's other items stay off the board.
+    const now = Date.now()
+    const open = items.filter((item) => !(item.snoozedUntil > now)) // snoozed in Orca's own list
+    return { bot: bot.name, cards: open.map(simplify).filter((card) => card.category) }
+  })
+
+  orca.panels.handle('cards.send', async ({ picks }) => {
+    const valid = validPicks(picks)
+    if (!valid.length) throw fail('no_picks', 'No answer picked')
+    const bot = await ownerBot((await settings()).settings.bot)
+    // A one-shot automation is the route in: it runs once in the bot's Chat within about a minute
+    // and is then deleted. (Bot mail needs an agent terminal as sender, which a plugin has not.)
+    const by = new Date(Date.now() + 5_000).toISOString().replace(/\.\d+Z$/, '+00:00')
+    await orcaCli([
+      'automations', 'create', '--bot', bot.name, '--once', '--by', by, '--runs-in', 'chat',
+      '--name', `Cards panel: ${valid.length} answer${valid.length === 1 ? '' : 's'}`,
+      '--prompt', `${answerText(valid)}\n\nYour owner picked these in the Cards panel. Apply them as "The Cards panel" in skills/cards/SKILL.md says, then end with one line saying what you applied.`
+    ])
+    return { sent: valid.length }
+  })
+
+  orca.panels.handle('setup.status', status)
+
+  orca.panels.handle('setup.apply', async () => {
+    await apply((await settings()).settings)
+    return status()
+  })
+
+  orca.panels.handle('setup.toggle', async ({ which, enabled }) => {
+    const bot = await ownerBot((await settings()).settings.bot)
+    const automation = (await automationsOf(bot))[which === 'mail' ? 'mail' : 'poll']
+    if (!automation) throw fail('not_set_up', 'Not set up yet: press Set up first.')
+    await orcaCli(['automations', 'edit', automation.id, enabled === true ? '--enabled' : '--disabled'])
+    return status()
+  })
+}
