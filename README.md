@@ -1,6 +1,6 @@
-# Cards for Orca
+# orca-dwkr-bot: Cards for Orca
 
-Site: https://diwakersurya.github.io/orca-cards/
+Site: https://diwakersurya.github.io/orca-dwkr-bot/
 
 An Orca plugin. One of your Orca bots watches your mail, Jira and Slack and turns
 what needs you into **cards**. The **Cards** panel in Orca's right sidebar shows every open card on
@@ -36,7 +36,7 @@ Each source is optional. Leave its setting empty and it is off.
 ## Install
 
 ```sh
-orca plugin install diwakersurya/orca-cards
+orca plugin install diwakersurya/orca-dwkr-bot
 ```
 
 Orca lists the access it asks for and prints the command to approve it. From a local copy:
