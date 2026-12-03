@@ -23,6 +23,8 @@ export type Card = {
   link: string
   gist: string
   ask: string
+  /** Why the card waits, in the bot's words; on a paused card, where the work stands. */
+  note: string
   replies: Reply[]
   description: string
 }
@@ -63,6 +65,7 @@ export function simplify(item: any): Card {
     link,
     gist: item.question?.gist ?? '',
     ask,
+    note: item.wait?.text ?? '',
     replies: decision.replies ?? [],
     description: item.description ?? ''
   }
@@ -71,21 +74,21 @@ export function simplify(item: any): Card {
 /** Highest priority first; cards of one priority keep the order they came in (newest change first). */
 export const byPriority = (cards: Card[]): Card[] => [...cards].sort((a, b) => RANK[a.priority] - RANK[b.priority])
 
-/** The line the bot's cards skill applies: `Cards: #3 Reply in the thread; #5 Clear; #8 Acknowledge; #9 Pause`. */
+/** The line the bot's cards skill applies: `Cards: #3 Reply in the thread; #9 Resume`. */
 export function answerText(picks: Pick[]): string {
   return 'Cards: ' + picks.map((p) => `#${p.n} ${p.label}`).join('; ')
 }
 
 /**
  * What the bot is told for one press in the panel. The bot's chat is long-lived, so it may only
- * remember an older copy of its skill: the run has it read the file again, and the panel's own
- * labels are spelled out here too.
+ * remember an older copy of its skill: the run has it read the file again. Clear and Acknowledge
+ * never get here: the panel closes those cards itself.
  */
 export function sendPrompt(picks: Pick[]): string {
   return `${answerText(picks)}
 
 Your owner pressed these in the Cards panel. First read skills/cards/SKILL.md in your home folder again, even if you read it before: it may have changed. Then apply each one as its "The Cards panel" section says.
-The panel's own labels mean the same on every card, whatever its buttons are: Clear = cancel the card. Acknowledge = close it as done. Pause = stop work on it and park it as Waiting with a note that starts "Paused". Resume = take a paused card up again. Any other label is the action picked on that card.
+Resume = take a paused card up again. Any other label is the action picked on that card.
 End with one line saying what you applied.`
 }
 

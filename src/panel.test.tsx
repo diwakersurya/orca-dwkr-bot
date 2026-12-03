@@ -44,13 +44,15 @@ test('closes cards here, and sends an action to the bot when it is pressed', asy
   assert.equal(view.find({ testId: 'pick-11-Send it' }), null)
   await view.press({ testId: 'answer-11' })
   assert.deepEqual(openedChats, ['chat-2'])
-  // Pause and Resume go to the bot at once, and the card changes section without waiting for it.
-  await view.press({ testId: 'pause-11' })
-  await view.press({ testId: 'resume-13' })
-  assert.deepEqual(sentPicks.splice(0), [{ n: 11, label: 'Pause' }, { n: 13, label: 'Resume' }])
-  assert.ok(view.find({ text: 'Sent: Pause' }))
+  // Pause, done and drop are said in that chat: a card in hand has no Pause and no Clear here.
   assert.equal(view.find({ testId: 'pause-11' }), null)
-  assert.ok(view.find({ testId: 'pause-13' }))
+  assert.equal(view.find({ testId: 'clear-11' }), null)
+  // A paused card shows where the bot stopped. Resume goes to the bot at once, and the card is in hand without waiting for it.
+  assert.ok(view.find({ text: 'Paused: cause found, fix not written yet' }))
+  await view.press({ testId: 'resume-13' })
+  assert.deepEqual(sentPicks.splice(0), [{ n: 13, label: 'Resume' }])
+  assert.ok(view.find({ text: 'Sent: Resume' }))
+  assert.ok(view.find({ text: 'In hand (2)' }))
 
   // Snooze hides the card here and tells the bot nothing.
   await view.press({ testId: 'snooze-7' })
@@ -71,18 +73,14 @@ test('closes cards here, and sends an action to the bot when it is pressed', asy
   assert.equal(view.find({ text: 'For your information (1)' }), null)
   assert.deepEqual(sentPicks, [])
 
-  // Pressing an action sends it at once: there is no Send button. The cards closed here ride along for the bot to close.
+  // Pressing an action sends it at once: there is no Send button. The cards closed here are not named: the bot never hears of them.
   assert.equal(view.find({ testId: 'send' }), null)
   await view.press({ testId: 'pick-7-Agent triages it' })
-  assert.deepEqual(sentPicks, [
-    { n: 7, label: 'Agent triages it' },
-    { n: 3, label: 'Clear' },
-    { n: 9, label: 'Acknowledge' }
-  ])
+  assert.deepEqual(sentPicks, [{ n: 7, label: 'Agent triages it' }])
   assert.ok(view.find({ text: 'Sent: Agent triages it' }))
   assert.equal(view.find({ testId: 'pick-7-Comment on the ticket' }), null)
   // Sent, so the card is the bot's from now on.
-  assert.ok(view.find({ text: 'In hand (2)' }))
+  assert.ok(view.find({ text: 'In hand (3)' }))
 
   // The Setup form saves into the plugin's settings.
   await view.select({ label: 'Cards' }, 'setup')

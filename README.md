@@ -6,7 +6,8 @@ An Orca plugin. One of your Orca bots watches your mail, Jira and Slack and turn
 what needs you into **cards**. The **Cards** panel in Orca's right sidebar shows every open card on
 one screen. Press an action on a card: it goes to the bot at once, and from then on the bot carries it out with you in
 its own chat (a Slack reply, a Jira comment, a mail draft, an agent on your code) and marks the card
-done. Acknowledge, snooze or clear the rest right there, without the bot.
+done. Pause or finish a card by telling the bot in that chat. Acknowledge, snooze or clear the rest
+right there: the bot is never told.
 
 ```
 mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pick an action ──> bot acts, result on the card
@@ -25,10 +26,12 @@ mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pic
 - **In hand**: a sent card is the bot's. It does the work in its own chat, asks you there when it
   needs something (the text of a message to approve, a name), and marks the card done at the end.
   The panel shows that the bot needs you, with a button that opens that chat.
-- **Pause and Resume**: put a card that is in hand aside when something more urgent comes up; the
-  bot stops work on it and notes where it stood. Resume it later from the *Paused* section.
+- **Pause, done, drop: say it in the chat**. When something more urgent comes up, tell the bot
+  "pause this" where you are working with it. It stops, and the card moves to *Paused* with the
+  bot's note of where it stood and a **Resume** button. "Mark it done" and "drop it" work the same way.
 - **Acknowledge**: closes an *Info* card there and then.
-- **Clear**: closes any other card there and then. Both show *Undo* for a few seconds.
+- **Clear**: closes an actionable card whose action you have not picked, there and then. Both
+  show *Undo* for a few seconds, and neither reaches the bot.
 - **Snooze**: hide a card for 5 minutes, 1 hour, 1 day or 1 week. It comes back on its own.
 - **No permission prompts for cards**: the bot reads and changes its own cards without asking you.
 - **Setup tab**: one form for what to watch; it installs the card skill in your bot and creates its
@@ -91,11 +94,12 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
   about a minute and deletes itself.
 - A card counts as handed to the bot once it asks anything other than its first question ("Which
   action should I take?") or is no longer in Needs you. Pause is the item status Waiting with a note
-  that starts "Paused"; Pause and Resume are sent to the bot at once, as their own short run.
-- Acknowledge and Clear hide the card in the panel at once and start no bot run. Orca lets only a
-  bot close an item, so the next action you send names those cards and the bot closes them then. Until then the
-  item stays open in Orca's own list. A card closed here comes back if the bot changes it later
-  (something new on the same thread).
+  that starts "Paused", which the bot sets when you tell it to pause in its chat; the panel shows
+  that note. Resume is sent to the bot at once, as its own short run.
+- Acknowledge and Clear close the card in the panel for good and the bot is never told: no run, no
+  mention in a later one. Orca gives a plugin and its CLI no way to close a bot's item, so the item
+  itself stays open in Orca's own list of the bot's items. A card closed here comes back if the bot
+  changes it later (something new on the same thread).
 - `bin/cards-allow.sh` runs before each shell command of the bot (a Claude Code `PreToolUse` hook)
   and lets `orca bot item ...` commands through without a permission prompt, alone, chained, or
   piped into `head`, `tail`, `grep`, `wc`, `cut` or `jq`. It answers nothing for any other command
@@ -122,9 +126,13 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 - **"Could not determine the calling terminal".** A plugin cannot send bot mail
   (`orca orchestration send` needs an agent terminal). Picks go through a one-time automation
   instead.
-- **"Only a bot writes items".** A plugin cannot close a card in Orca. Sending every Clear to the bot
-  cost a bot run each time, so the panel now hides the card itself and the next action you send asks the bot to
-  close it.
+- **"Only a bot writes items".** A plugin cannot close a card in Orca: `orca bot item` writes only
+  from a bot's own chat, and the route Orca's own screens use for the owner is in neither the CLI nor
+  the plugin API. Sending every Clear to the bot cost a bot run each time; naming the cleared cards
+  in the next action sent still made the bot spend time on cards that needed none. So a Clear or an
+  Acknowledge now stays in the panel, and the item is left open in Orca's own list.
+- **Pause as a button on the card was in the wrong place.** You pause while working with the bot,
+  in its chat. Pause is now said there; the card only shows it, with Resume.
 - **The bot asks "Allow Bash?" for every card it touches** ("A variable in braces in this command
   can't be checked before it runs"). Orca tells a bot to spell its CLI `"${ORCA_CLI_COMMAND:-orca}"`,
   and Claude Code asks about such a command whatever the allow rules say (an allow rule for it was

@@ -52,11 +52,10 @@ const SNOOZES = [
   { value: '86400000', label: '1 day' },
   { value: '604800000', label: '1 week' }
 ]
-/** The two ways to close a card here. No run of the bot is started for them. */
+/** The two ways to close a card here. The bot is never told. */
 const CLEAR = 'Clear'
 const ACKNOWLEDGE = 'Acknowledge'
-/** For a card the bot already works on. These do go to the bot, at once: only it can stop its work or take it up again. */
-const PAUSE = 'Pause'
+/** Wakes a card the bot put aside. Pausing itself is said in the bot's chat, where the work happens. */
 const RESUME = 'Resume'
 /** How long the Undo for a card closed here stays on screen. */
 const UNDO_MS = 8_000
@@ -90,9 +89,9 @@ const sent = atom<Record<string, { label: string; version: number; at?: number }
 const snoozed = atom<Record<string, number>>('snoozed', {}, { persist: 'plugin' })
 /**
  * Card number -> how it was closed here (Clear or Acknowledge) and the card version it was closed at.
- * Such a card is hidden at once, and no run of the bot is started for it. Only a bot can close the
- * item in Orca, so the next Send names it and the bot closes it then. A card the bot changes after
- * that (something new on the same thread) comes back.
+ * Such a card is closed here for good, and the bot is never told. Orca gives a plugin no way to
+ * close the item itself, so it stays open in Orca's own list. A card the bot changes after that
+ * (something new on the same thread) comes back.
  */
 const resolved = atom<Record<string, { label: string; version: number }>>('resolved', {}, { persist: 'plugin' })
 /** The cards just closed here, while their Undo is on screen. */
@@ -113,11 +112,8 @@ const isSnoozed = (card: Card) => read(snoozed)[card.n] > Date.now()
 // ponytail: up to 0.3.2 a Clear was a sent pick; one the bot never applied still counts as closed here. Drop this fallback once no such record can be left.
 const closedAs = (card: Card) => read(resolved)[card.n] ?? (read(sent)[card.n]?.label === CLEAR ? read(sent)[card.n] : undefined)
 const isResolved = (card: Card) => closedAs(card)?.version === card.version
-/** The section a card shows in. What was just sent counts at once, before the bot has applied it: an action or Resume puts the card in hand, Pause aside. */
-const groupOf = (card: Card): Group => {
-  const told = sentFor(card)
-  return told === PAUSE ? 'paused' : told ? 'doing' : card.group
-}
+/** The section a card shows in. What was just sent (an action, Resume) counts at once, before the bot has applied it: the card is in hand. */
+const groupOf = (card: Card): Group => (sentFor(card) ? 'doing' : card.group)
 /** An actionable card whose action has not been sent yet. */
 const pickable = (card: Card) => card.group === 'decide' && card.replies.length > 0 && !sentFor(card)
 /** The cards on the board: not snoozed here, not closed here. */
@@ -184,16 +180,12 @@ function undoResolve(): void {
   set(undoable, [])
 }
 
-/**
- * One run of the bot for these cards. The cards closed here ride along, for the bot to close.
- * True when the bot got them.
- */
+/** One run of the bot for these cards. True when the bot got them. */
 async function deliver(answers: { card: Card; label: string }[], done: string): Promise<boolean> {
   if (!answers.length) return false
-  const closed = (read(cards) ?? []).filter(isResolved).map((card) => ({ card, label: closedAs(card)!.label }))
   set(busy, true)
   try {
-    await plugin.request('cards.send', { picks: [...answers, ...closed].map(({ card, label }) => ({ n: card.n, label })) })
+    await plugin.request('cards.send', { picks: answers.map(({ card, label }) => ({ n: card.n, label })) })
     update(sent, (current) => ({
       ...current,
       ...Object.fromEntries(answers.map(({ card, label }) => [card.n, { label, version: card.version, at: Date.now() }]))
@@ -209,12 +201,9 @@ async function deliver(answers: { card: Card; label: string }[], done: string): 
   }
 }
 
-/** A press on an action, on Pause or on Resume goes to the bot at once, as one short run. There is no separate Send. */
+/** A press on an action or on Resume goes to the bot at once, as one short run. There is no separate Send. */
 const tell = (card: Card, label: string) =>
-  deliver(
-    [{ card, label }],
-    label === PAUSE ? `Told ${bot()} to put #${card.n} aside.` : label === RESUME ? `Told ${bot()} to pick #${card.n} up again.` : `Sent #${card.n} to ${bot()}: ${label}. It carries on in its chat.`
-  )
+  deliver([{ card, label }], label === RESUME ? `Told ${bot()} to pick #${card.n} up again.` : `Sent #${card.n} to ${bot()}: ${label}. It carries on in its chat.`)
 
 async function openChat(card: Card): Promise<void> {
   try {
@@ -241,7 +230,7 @@ export function setup(ctx: PanelContext): void {
 }
 
 /** A small icon-only control of a card; `key` is also its test id. */
-const action = (key: string, glyph: 'expand' | 'collapse' | 'open-external' | 'bell' | 'close' | 'bot' | 'pause', label: string, onPress: () => unknown) => (
+const action = (key: string, glyph: 'expand' | 'collapse' | 'open-external' | 'bell' | 'close' | 'bot', label: string, onPress: () => unknown) => (
   <IconButton key={key} icon={glyph} label={label} size="xs" variant="ghost" onPress={onPress} />
 )
 
@@ -250,7 +239,7 @@ function cardView(card: Card) {
   const part = read(opened)[card.n]
   const source = card.source.toLowerCase()
   const group = groupOf(card)
-  /** Handed to the bot: no answers here any more, only a way to its chat, Pause and Resume. */
+  /** Handed to the bot: the rest (answers, pause, done) is said in its chat. Here: the way there, and Resume. */
   const handed = group === 'doing' || group === 'paused'
   const waits = group === 'doing' && card.needsYou
   return (
@@ -263,10 +252,9 @@ function cardView(card: Card) {
         </Box>
         {card.description ? action(`details-${card.n}`, part === 'details' ? 'collapse' : 'expand', 'Details', () => toggle(card, 'details')) : null}
         {card.link ? action(`open-${card.n}`, 'open-external', `Open in ${card.source}`, () => shell.openExternal(card.link)) : null}
-        {handed && card.chat && !waits ? action(`chat-${card.n}`, 'bot', `Open ${bot()}'s chat for this card`, () => openChat(card)) : null}
-        {group === 'doing' ? action(`pause-${card.n}`, 'pause', `Pause: ${bot()} puts this card aside until you resume it`, () => tell(card, PAUSE)) : null}
+        {handed && card.chat && !waits ? action(`chat-${card.n}`, 'bot', `Open ${bot()}'s chat: tell it there to pause, finish or drop this card`, () => openChat(card)) : null}
         {handed ? null : action(`snooze-${card.n}`, 'bell', 'Snooze', () => toggle(card, 'snooze'))}
-        {group === 'info' ? null : action(`clear-${card.n}`, 'close', 'Clear: close this card. Nothing is sent to the bot.', () => resolve(card, CLEAR))}
+        {group === 'decide' ? action(`clear-${card.n}`, 'close', 'Clear: close this card. Nothing is sent to the bot.', () => resolve(card, CLEAR)) : null}
       </Row>
       {card.gist ? <Text size="xs" muted>{card.gist}</Text> : null}
       {part === 'details' ? <Markdown content={card.description} /> : null}
@@ -296,9 +284,10 @@ function cardView(card: Card) {
             </Button>
           ) : (
             <Text key="ask" size="xs" muted>
-              {group === 'decide' ? card.ask : waits ? `${bot()} needs you${card.ask ? `: ${card.ask}` : '.'}` : `${bot()} is on it.`}
+              {group === 'decide' ? card.ask : waits ? `${bot()} needs you${card.ask ? `: ${card.ask}` : '.'}` : `${bot()} is on it. Tell it in its chat to pause or finish.`}
             </Text>
           ),
+          group === 'paused' && card.note ? <Text key="note" size="xs" muted>{card.note}</Text> : null,
           waits && card.chat && !wasSent ? (
             <Button key={`answer-${card.n}`} size="xs" variant="outline" icon="bot" onPress={() => openChat(card)}>Answer in chat</Button>
           ) : null,

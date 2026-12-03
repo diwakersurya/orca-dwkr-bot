@@ -32,7 +32,8 @@ test('maps an Orca item to a card and its group', () => {
   const followUp = simplify({ number: 8, title: 'Actionable: reply', status: 'needs_you', chat: { id: 'c1' }, question: { decisions: [{ question: 'Send this Slack message?', replies: [{ label: 'Send it' }] }] } })
   assert.deepEqual([followUp.group, followUp.needsYou, followUp.chat], ['doing', true, 'c1'])
   const waiting = { number: 9, title: 'Actionable: fix', status: 'waiting' }
-  assert.equal(simplify({ ...waiting, wait: { text: 'Paused by your owner; Resume wakes me' } }).group, 'paused')
+  const parked = simplify({ ...waiting, wait: { text: 'Paused: draft written, not sent' } })
+  assert.deepEqual([parked.group, parked.note], ['paused', 'Paused: draft written, not sent'])
   assert.equal(simplify({ ...waiting, wait: { text: 'CI on #12' } }).group, 'doing')
   assert.deepEqual([triage.priority, info.priority], ['', 'high'])
   assert.equal(simplify({ number: 6, description: 'From mail\npriority: low' }).priority, 'low')
@@ -49,7 +50,7 @@ test('builds the answer line and drops malformed picks', () => {
   ])
   assert.equal(answerText(picks), 'Cards: #3 Actionable')
   assert.deepEqual(validPicks('nope'), [])
-  // The bot may remember an older skill: the run names the file to read again and what Pause means.
-  const prompt = sendPrompt([{ n: 5, label: 'Pause' }])
-  assert.ok(prompt.startsWith('Cards: #5 Pause\n') && prompt.includes('skills/cards/SKILL.md') && prompt.includes('Pause = stop work'))
+  // The bot may remember an older skill: the run names the file to read again and what Resume means.
+  const prompt = sendPrompt([{ n: 5, label: 'Resume' }])
+  assert.ok(prompt.startsWith('Cards: #5 Resume\n') && prompt.includes('skills/cards/SKILL.md') && prompt.includes('Resume = take'))
 })

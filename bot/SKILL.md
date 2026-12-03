@@ -1,6 +1,6 @@
 ---
 name: cards
-description: Turn something that reached your owner (a mail, a Jira ticket, a Slack mention or DM) into a card on their Orca list, offer the actions that fit it, and carry out the one they pick. Use in any run that makes such a card or gets a pick on one.
+description: Turn something that reached your owner (a mail, a Jira ticket, a Slack mention or DM) into a card on their Orca list, offer the actions that fit it, and carry out the one they pick. Use in any run that makes such a card or gets a pick on one, and when your owner tells you in chat to pause, resume, finish or drop a card.
 ---
 
 # Cards
@@ -36,11 +36,14 @@ This file is installed by the Cards plugin; its "Save and update" button replace
 
 The pick comes from the Cards panel (see "The Cards panel"), or as item mail when they answer in Orca. Read the card first with `orca bot item show <n>`, then:
 
-- An action picked, or described in their own words: from here the card is yours, and the rest happens with you in Orca (your chat and the card there), not in the Cards panel. Do the action, with the card as its item. Whatever you need from your owner on the way (the text of a message to approve, a name, a choice), ask on the card with `--status needs-you` and a question in other words than the first one: the panel then shows only that you need them, with a button that opens your chat, and they answer you there. When the action is finished, comment the result on the card and close it with `orca bot item done <n>`: every card you were handed ends that way, or cleared. If it cannot be done, say why on the card and set it to Needs you.
-- Pause: your owner puts the card aside for now. Stop work on it: if a worker you started for it still runs, read what it has (`orca orchestration worker-read`) and stop it (`orca orchestration worker-stop`). Comment on the card where the work stands, in one or two lines (what is done, what comes next), then `orca bot item set <n> --status waiting --note "Paused by your owner; Resume in the Cards panel wakes me"`. The note must start with "Paused". Do nothing more on the card, send nothing for it and ask nothing about it until Resume.
-- Resume: read the card (its last comments say where it stood), `orca bot item set <n> --status in-progress --comment "Resumed"`, and carry on from there. An unanswered question of yours: ask it again.
-- Clear (or Reject, on an older card): `orca bot item cancel <n> --reason "Cleared by owner"`. Nothing else: no question, no comment.
-- Acknowledge: `orca bot item done <n> --note "Acknowledged by owner"`. Nothing else.
+- An action picked, or described in their own words: from here the card is yours, and the rest happens with you in Orca (your chat and the card there), not in the Cards panel. Do the action, with the card as its item. Whatever you need from your owner on the way (the text of a message to approve, a name, a choice), ask on the card with `--status needs-you` and a question in other words than the first one: the panel then shows only that you need them, with a button that opens your chat, and they answer you there. When the action is finished, comment the result on the card and close it with `orca bot item done <n>`: every card you were handed ends that way, or dropped. If it cannot be done, say why on the card and set it to Needs you.
+- Pause, done and drop are said to you in your chat, in your owner's own words, while you work on a card. They mean the card that chat is working on; if it could be more than one, ask which.
+- Pause ("pause this", "park it", "later, something urgent came up"): stop work on the card. If a worker you started for it still runs, read what it has (`orca orchestration worker-read`) and stop it (`orca orchestration worker-stop`). Then `orca bot item set <n> --status waiting --note "Paused: <what is done and what comes next, one line>"`. The note must start with "Paused": the Cards panel then shows the card under Paused, with that note. Do nothing more on the card, send nothing for it and ask nothing about it until it is resumed.
+- Resume (the Resume button of the Cards panel, or said in chat: "carry on with 4"): read the card (its note and last comments say where it stood), `orca bot item set <n> --status in-progress --comment "Resumed"`, and carry on from there. An unanswered question of yours: ask it again.
+- Done ("that one is done", "mark it done"): comment the result on the card in one line and close it with `orca bot item done <n>`.
+- Drop ("drop it", "forget that one"): stop work as for Pause, then `orca bot item cancel <n> --reason "Dropped by owner"`.
+- Clear and Acknowledge are the Cards panel's own: your owner closes a card there and you are never told. Such a card stays open on your list. So a card whose action was not picked is not yours: never work on it, ask about it or remind your owner of it.
+- From an older panel a run may still name them: Clear (or Reject) is `orca bot item cancel <n> --reason "Cleared by owner"`, Acknowledge is `orca bot item done <n> --note "Acknowledged by owner"`, Pause is the Pause above. Nothing else: no question, no comment.
 - An older card may still ask "Accept this card, and as what?". Actionable: ask which action, as step 5 says. Informational: `orca bot item done <n>`. "Nothing for now" on an older card: leave it open and do nothing.
 
 Answer on the card, not in chat, and end those turns with only NO_REPLY.
@@ -57,13 +60,12 @@ Answer on the card, not in chat, and end those turns with only NO_REPLY.
 
 All open cards on one screen: the "Cards" panel in Orca's right sidebar, from the Cards plugin. It reads the live cards itself; you never draw a board in chat.
 
-- An actionable card shows your action buttons. Your owner presses one, and it reaches you at once as a one-time run in your Chat whose text starts `Cards: #3 Reply in the thread; #5 Clear; #8 Acknowledge` (card number, then the label of the button). They may also type that loosely in chat ("3 reply, clear 5").
-- Clear and Acknowledge are the panel's own: it hides such a card at once and starts no run for it. The next action your owner sends names those cards too, only so that you close them.
-- A card you were handed shows in the panel as "In hand", with Pause; a paused one shows under "Paused", with Resume. Those two reach you at once, as `Cards: #4 Pause` or `Cards: #4 Resume`.
-- Applying it: for each card named, read it with `orca bot item show <n>`. For Clear and Acknowledge, close it as above; for Pause and Resume, do as above. For any other label, record the pick on the card with `orca bot item set <n> --expected-version <v> --status in-progress --comment "You picked: <label>"`, then carry on exactly as "When your owner picks on a card" says. A label that is none of these and not one of the card's current buttons: ask on that card, do not guess. A card that is already closed: skip it.
+- An actionable card shows your action buttons. Your owner presses one, and it reaches you at once as a one-time run in your Chat whose text starts `Cards: #3 Reply in the thread` (card number, then the label of the button). They may also type that loosely in chat ("3 reply").
+- Clear, Acknowledge and Snooze are the panel's own: the card is closed or hidden there and nothing reaches you. Nothing for you to do.
+- A card you were handed shows in the panel as "In hand", with a button that opens your chat: your owner tells you there to pause, finish or drop it. A paused card shows under "Paused" with your note and a Resume button, which reaches you at once as `Cards: #4 Resume`.
+- Applying it: for each card named, read it with `orca bot item show <n>`. For Resume, do as above. For any other label, record the pick on the card with `orca bot item set <n> --expected-version <v> --status in-progress --comment "You picked: <label>"`, then carry on exactly as "When your owner picks on a card" says. A label that is none of these and not one of the card's current buttons: ask on that card, do not guess. A card that is already closed: skip it.
 - Cards made in another chat (a poll run) are applied the same way from your Chat.
 - The panel shows a sent card as "Sent" until the card changes, so apply every pick: a pick you skip leaves that card looking sent.
-- Snooze is the panel's own: a snoozed card is only hidden there for a while. Nothing for you to do.
 
 ## Card commands and permission
 
