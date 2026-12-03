@@ -92,6 +92,8 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
   piped into `head`, `tail`, `grep`, `wc`, `cut` or `jq`. It answers nothing for any other command
   (anything with a redirect, `$(...)`, a backtick, another program), so those still follow the
   bot's permission setting in Orca. For a bot whose agent is Claude.
+- A sent card shows *Sent* until the bot changes it. If the bot never does (its run failed or was
+  refused), the buttons come back after ten minutes.
 - Snoozes, unsent picks and the cards closed here live in the plugin's own storage. Snooze never
   reaches the bot.
 

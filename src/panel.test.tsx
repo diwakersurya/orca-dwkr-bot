@@ -89,12 +89,16 @@ test('opens with the last cards, and without the ones closed here, when the work
   })
   const first = await mount(panel, { host })
   await first.press({ testId: 'ack-9' })
-  const persisted = { plugin: { ...first.persisted.plugin } }
+  // Left by 0.3.2: a Clear that was sent and never applied, and a pick the bot never took up.
+  const old = { 3: { label: 'Clear', version: 2 }, 7: { label: 'Agent triages it', version: 4 } }
+  const persisted = { plugin: { ...first.persisted.plugin, sent: old } }
   await first.unmount()
   down = true
   const view = await mount(panel, { host, persisted })
   assert.ok(view.find({ text: /worker is down/ }))
   assert.ok(view.find({ testId: 'clear-7' }))
   assert.equal(view.find({ testId: 'ack-9' }), null)
+  assert.equal(view.find({ testId: 'clear-3' }), null)
+  assert.ok(view.find({ testId: 'pick-7-Agent triages it' }))
   await view.unmount()
 })

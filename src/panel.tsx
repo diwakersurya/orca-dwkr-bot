@@ -57,6 +57,8 @@ const ACKNOWLEDGE = 'Acknowledge'
 /** How long the Undo for a card closed here stays on screen. */
 const UNDO_MS = 8_000
 const REFRESH_MS = 60_000
+/** The bot applies a Send within a minute or two. */
+const SENT_MS = 10 * 60_000
 
 /**
  * null until the worker has answered once. Kept across panel runs: reading the cards takes two or
@@ -76,8 +78,12 @@ const busy = atom(false)
 const opened = atom<Record<string, 'details' | 'snooze'>>({})
 /** Card number -> picked label. Kept across panel runs, so closing the panel loses nothing. */
 const picks = atom<Record<string, string>>('picks', {}, { persist: 'plugin' })
-/** Card number -> what was sent, and the card version it was sent for: it counts until the bot changes the card. */
-const sent = atom<Record<string, { label: string; version: number }>>('sent', {}, { persist: 'plugin' })
+/**
+ * Card number -> what was sent, the card version it was sent for, and when. It counts until the bot
+ * changes the card, or for SENT_MS when it never does (its run failed or was refused): then the
+ * buttons come back.
+ */
+const sent = atom<Record<string, { label: string; version: number; at?: number }>>('sent', {}, { persist: 'plugin' })
 /** Card number -> time (ms) until which the card is hidden here. The panel's own; the bot is not told. */
 const snoozed = atom<Record<string, number>>('snoozed', {}, { persist: 'plugin' })
 /**
@@ -99,10 +105,12 @@ const bot = () => read(botName) || 'the bot'
 
 const sentFor = (card: Card) => {
   const record = read(sent)[card.n]
-  return record?.version === card.version ? record.label : ''
+  return record?.version === card.version && Date.now() - (record.at ?? 0) < SENT_MS ? record.label : ''
 }
 const isSnoozed = (card: Card) => read(snoozed)[card.n] > Date.now()
-const isResolved = (card: Card) => read(resolved)[card.n]?.version === card.version
+// ponytail: up to 0.3.2 a Clear was a sent pick; one the bot never applied still counts as closed here. Drop this fallback once no such record can be left.
+const closedAs = (card: Card) => read(resolved)[card.n] ?? (read(sent)[card.n]?.label === CLEAR ? read(sent)[card.n] : undefined)
+const isResolved = (card: Card) => closedAs(card)?.version === card.version
 /** An actionable card whose action has not been sent yet. */
 const pickable = (card: Card) => card.group === 'decide' && card.replies.length > 0 && !sentFor(card)
 /** The cards on the board: not snoozed here, not closed here. */
@@ -196,13 +204,13 @@ function chosen(): { card: Card; label: string }[] {
 async function send(): Promise<void> {
   const answers = chosen()
   if (!answers.length) return
-  const closed = (read(cards) ?? []).filter(isResolved).map((card) => ({ card, label: read(resolved)[card.n].label }))
+  const closed = (read(cards) ?? []).filter(isResolved).map((card) => ({ card, label: closedAs(card)!.label }))
   set(busy, true)
   try {
     await plugin.request('cards.send', { picks: [...answers, ...closed].map(({ card, label }) => ({ n: card.n, label })) })
     update(sent, (current) => ({
       ...current,
-      ...Object.fromEntries(answers.map(({ card, label }) => [card.n, { label, version: card.version }]))
+      ...Object.fromEntries(answers.map(({ card, label }) => [card.n, { label, version: card.version, at: Date.now() }]))
     }))
     set(picks, {})
     set(failure, '')
