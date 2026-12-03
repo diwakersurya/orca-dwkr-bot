@@ -82,18 +82,20 @@ export async function tellBot(bot: string, name: string, prompt: string, runsIn:
   let chat = ''
   try {
     await orcaCli(['automations', 'run', id])
-    // Each look is one orca call, about a second.
-    for (let looks = 0; looks < 8 && !handedOver; looks++) {
+    // A new chat takes the run in a second or two; a chat that has to wake up first takes longer.
+    const deadline = Date.now() + 15_000
+    while (!handedOver && Date.now() < deadline) {
       const [latest] = (await orcaJson(['automations', 'runs', '--id', id])).runs ?? []
       handedOver = Boolean(latest?.dispatchedAt || latest?.launchedAt)
       chat = latest?.chatSessionId ?? ''
+      if (!handedOver) await new Promise((wait) => setTimeout(wait, 500))
     }
   } catch (error) {
     // Not started: do not leave it behind.
     await orcaCli(['automations', 'remove', id]).catch(() => {})
     throw error
   }
-  // ponytail: a run Orca has not handed over in that time keeps its automation, since removing it could drop the run. It is disabled, so it never runs again; remove such leftovers in a later send if they pile up.
+  // ponytail: a run Orca has not handed over in those 15 s keeps its automation, since removing it could drop the run. It is disabled, so it never runs again; remove such leftovers in a later send if they pile up.
   if (handedOver) await orcaCli(['automations', 'remove', id]).catch(() => {})
   return chat
 }
