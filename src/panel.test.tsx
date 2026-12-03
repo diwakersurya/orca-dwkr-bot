@@ -13,7 +13,8 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
         sentPicks.push(...picks)
         return { sent: picks.length }
       },
-      'setup.status': () => STATUS
+      'setup.status': () => STATUS,
+      'setup.apply': () => STATUS
     }
   })
   const view = await mount(panel, { host })
@@ -46,6 +47,13 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
   assert.ok(view.find({ text: 'Sent: Actionable' }))
   assert.equal(view.find({ testId: 'pick-3-Informational' }), null)
   assert.equal(view.find({ testId: 'clear-9' }), null)
+
+  // The Setup form saves into the plugin's settings.
+  await view.select({ label: 'Cards' }, 'setup')
+  await view.type({ label: 'Jira site' }, 'acme.atlassian.net')
+  await view.press({ text: 'Save and update' })
+  assert.equal(host.data().settings.jiraSite, 'acme.atlassian.net')
+  assert.equal(host.data().settings.workStart, 9)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()

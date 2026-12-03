@@ -43,9 +43,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const bots: Bot[] = (await orcaJson(['bot', 'list'])).bots ?? []
     const bot = wanted ? bots.find((b) => b.name === wanted) : bots.length === 1 ? bots[0] : undefined
     if (bot) return bot
-    if (wanted) throw fail('no_bot', `No bot named "${wanted}" on this computer. Fix the name in Settings, Plugins, Cards.`)
+    if (wanted) throw fail('no_bot', `No bot named "${wanted}" on this computer. Fix the name on the Setup tab.`)
     throw fail('no_bot', bots.length
-      ? 'This computer has more than one bot: name the one that owns the cards in Settings, Plugins, Cards.'
+      ? 'This computer has more than one bot: name the one that owns the cards on the Setup tab.'
       : 'No Orca bot on this computer yet. Create one in Orca, then open this panel again.')
   }
 
@@ -107,7 +107,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     await ensure(bot, mail, MAIL_NAME, events.length ? mailPrompt(s) : null, events.flatMap((rule) => ['--on', rule]))
     await ensure(bot, poll, POLL_NAME, pollPrompt(s), [
       '--trigger', '*/5 * * * *',
-      '--precheck', `sh "${script}" ${s.workStart} ${s.workEnd}`
+      '--precheck', `sh "${script}" ${s.workStart} ${s.workEnd}`,
+      ...(s.pollModel ? ['--model', s.pollModel] : [])
     ])
   }
 

@@ -9,14 +9,16 @@ test('keeps well-formed settings and reports the rest', () => {
     jiraSite: 'https://acme.atlassian.net/jira/',
     slackUserId: 'not-an-id',
     workStart: 20,
-    workEnd: 8
+    workEnd: 8,
+    pollModel: 'small model!'
   })
   assert.deepEqual(settings.mailFrom, ['vendor.com', 'alerts.example.org'])
   assert.equal(settings.mailSubject, 'urgent')
   assert.equal(settings.jiraSite, 'acme.atlassian.net')
   assert.equal(settings.slackUserId, '')
   assert.deepEqual([settings.workStart, settings.workEnd], [9, 19])
-  assert.equal(problems.length, 4)
+  assert.equal(settings.pollModel, '')
+  assert.equal(problems.length, 5)
   assert.deepEqual(mailEvents(settings), [
     'gmail.new_email from=vendor.com,alerts.example.org',
     'gmail.new_email subject="urgent"'

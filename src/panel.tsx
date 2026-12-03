@@ -9,6 +9,7 @@ import {
   EmptyState,
   Heading,
   IconButton,
+  Input,
   KeyValue,
   Link,
   Markdown,
@@ -17,6 +18,7 @@ import {
   Row,
   Select,
   set,
+  settings,
   Skeleton,
   Stack,
   Switch,
@@ -49,6 +51,9 @@ const REFRESH_MS = 60_000
 const cards = atom<Card[] | null>(null)
 const botName = atom('')
 const status = atom<SetupStatus | null>(null)
+const tab = atom('board')
+/** The Setup form: the plugin's settings as text, null until read. */
+const draft = atom<Record<string, string> | null>(null)
 const failure = atom('')
 const notice = atom('')
 const busy = atom(false)
@@ -179,7 +184,12 @@ export function setup(ctx: PanelContext): void {
     // Cleared cards left over from a closed panel or a failed send.
     if (read(clearing).length) void send(false)
   })
-  void plugin.request('setup.status').then((answer) => set(status, answer), () => {})
+  void plugin.request('setup.status').then((answer) => {
+    set(status, answer)
+    // First run: land on Setup instead of an empty board.
+    if (!answer.skill) set(tab, 'setup')
+  }, () => {})
+  void settings.get().then((values) => set(draft, { workStart: '9', workEnd: '19', ...Object.fromEntries(Object.entries(values).map(([key, value]) => [key, String(value ?? '')])) }), () => set(draft, { workStart: '9', workEnd: '19' }))
   // Orca has no event for a bot's items, so the open panel re-reads them: new cards show up and
   // snoozed ones come back without a press.
   const timer = setInterval(() => read(ctx.visible) && !read(busy) && void load(), REFRESH_MS)
@@ -296,15 +306,41 @@ function boardView() {
 }
 
 const STATE_TEXT = { on: 'on', off: 'paused', none: 'not set up' }
+const FIELDS: { key: string; label: string; placeholder?: string; hour?: boolean }[] = [
+  { key: 'bot', label: 'Bot (empty: the only bot here)' },
+  { key: 'mailFrom', label: 'Mail: sender domains', placeholder: 'vendor.com, alerts.example.org' },
+  { key: 'mailSubject', label: 'Mail: subject contains', placeholder: 'urgent' },
+  { key: 'jiraSite', label: 'Jira site', placeholder: 'yourcompany.atlassian.net' },
+  { key: 'slackUserId', label: 'Slack member ID', placeholder: 'U012ABCDEF' },
+  { key: 'workStart', label: 'Work day starts (hour)', hour: true },
+  { key: 'workEnd', label: 'Work day ends (hour)', hour: true },
+  { key: 'pollModel', label: "Model for Jira and Slack checks (empty: the bot's own)" }
+]
+const hourOk = (value: string) => /^\d{1,2}$/.test(value.trim()) && Number(value) <= 24
+
+/** Saves the form into the plugin's settings, then sets the bot up from them. */
+async function saveAndApply(): Promise<void> {
+  const values = read(draft) ?? {}
+  if (FIELDS.some((field) => field.hour && !hourOk(values[field.key] ?? ''))) return
+  await runSetup(async () => {
+    for (const field of FIELDS) {
+      const value = (values[field.key] ?? '').trim()
+      await settings.set(field.key, field.hour ? Number(value) : value)
+    }
+    return plugin.request('setup.apply', undefined, { timeoutMs: 120_000 })
+  }, 'Set up. New mail, tickets and messages now become cards.')
+}
 
 function setupView() {
   const s = read(status)
-  if (!s) return <Skeleton shape="block" lines={3} label="Reading setup" />
+  const values = read(draft)
+  if (!s || !values) return <Skeleton shape="block" lines={3} label="Reading setup" />
   const working = read(busy)
+  const invalid = FIELDS.some((field) => field.hour && !hourOk(values[field.key] ?? ''))
   const toggle = (which: 'mail' | 'poll', label: string) => (
     <Switch
       key={`switch-${which}`}
-      label={label}
+      label={`${label} (${STATE_TEXT[s[which]]})`}
       checked={s[which] === 'on'}
       disabled={working || s[which] === 'none'}
       onChange={(enabled) => runSetup(() => plugin.request('setup.toggle', { which, enabled }), '')}
@@ -313,33 +349,37 @@ function setupView() {
   return (
     <Stack gap="md">
       {s.problems.map((problem, i) => (
-        <Callout key={`problem-${i}`} tone="warning" icon="warning" title="Check Settings">{problem}</Callout>
+        <Callout key={`problem-${i}`} tone="warning" icon="warning" title="Check this">{problem}</Callout>
       ))}
       <KeyValue
-        label="Setup"
+        label="Now"
         items={[
           { label: 'Bot', value: s.bot || 'none' },
-          { label: 'Card skill in the bot', value: s.skill ? 'installed' : 'not installed' },
-          { label: 'Mail', value: s.sources.mail ? `${s.sources.mail} (${STATE_TEXT[s.mail]})` : 'off' },
-          { label: 'Jira', value: s.sources.jira ? `${s.sources.jira} (${STATE_TEXT[s.poll]})` : 'off' },
-          { label: 'Slack', value: s.sources.slack ? `${s.sources.slack} (${STATE_TEXT[s.poll]})` : 'off' },
-          { label: 'Work hours', value: s.sources.hours }
+          { label: 'Card skill in the bot', value: s.skill ? 'installed' : 'not installed' }
         ]}
       />
       {toggle('mail', 'Mail to cards')}
       {toggle('poll', 'Jira and Slack to cards')}
+      <Heading level={2}>What to watch</Heading>
+      <Text size="xs" muted>Leave a source empty to keep it off. Jira and Slack are checked every 5 minutes in work hours (Monday to Friday) and every 15 minutes outside them.</Text>
+      {FIELDS.map((field) => (
+        <Input
+          key={`field-${field.key}`}
+          label={field.label}
+          placeholder={field.placeholder}
+          value={values[field.key] ?? ''}
+          invalid={field.hour ? !hourOk(values[field.key] ?? '') : false}
+          onChange={(value) => update(draft, (current) => ({ ...current, [field.key]: value }))}
+          onSubmit={saveAndApply}
+        />
+      ))}
       <Row gap="xs">
-        <Button
-          key="apply"
-          icon="wrench"
-          disabled={working || !s.bot}
-          onPress={() => runSetup(() => plugin.request('setup.apply', undefined, { timeoutMs: 120_000 }), `${s.bot} is set up.`)}
-        >
-          {s.skill ? 'Update setup' : 'Set up'}
+        <Button key="apply" icon="wrench" disabled={working || invalid} onPress={saveAndApply}>
+          {s.skill ? 'Save and update' : 'Save and set up'}
         </Button>
       </Row>
       <Text size="xs" muted>
-        Which mail, Jira site, Slack member and work hours: Orca Settings, Plugins, Cards. Press the button after changing them. It installs the card skill and the poll script in the bot's home folder and creates or updates the bot's two automations.
+        This installs the card skill and the poll script in the bot's home folder and creates or updates the bot's two automations. Mail needs Gmail connected to the bot; Jira and Slack need those tools on the bot's agent.
       </Text>
     </Stack>
   )
@@ -364,7 +404,7 @@ export default function Panel() {
       {s && s.bot && !s.skill ? (
         <Callout key="needs-setup" tone="warning" icon="wrench" title="Not set up">{`${s.bot} does not make cards yet: open the Setup tab and press Set up.`}</Callout>
       ) : null}
-      <Tabs label="Cards" defaultValue="board">
+      <Tabs label="Cards" value={read(tab)} onChange={(value) => set(tab, value)}>
         <Tab value="board" label="Board" icon="layers">{boardView()}</Tab>
         <Tab value="setup" label="Setup" icon="settings">{setupView()}</Tab>
       </Tabs>

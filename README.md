@@ -18,8 +18,8 @@ mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pic
 - **Send**: pick a button per card, or *Pick suggested*, then send them all at once.
 - **Snooze**: hide a card for 5 minutes, 1 hour, 1 day or 1 week. It comes back on its own.
 - **Clear**: close a card for good. A few seconds of *Undo* first.
-- **Setup tab**: installs the card skill in your bot and creates its two automations from your
-  settings; switches to pause mail or Jira/Slack.
+- **Setup tab**: one form for what to watch; it installs the card skill in your bot and creates its
+  two automations; switches to pause mail or Jira/Slack.
 
 Nothing is sent under your name without a yes: for a Slack message, a Jira comment or a mail reply
 the bot puts the text on the card and asks first.
@@ -45,9 +45,11 @@ on it.
 
 ## Set up
 
-1. Orca **Settings → Plugins → Cards**: fill in what you want watched.
+1. Open the panel: pick **Cards** in Orca's right sidebar, or run
+   `orca plugin open diwakersurya.dwkr-bot --panel cards`. On a first run it opens on **Setup**.
+2. Fill in what to watch, then press **Save and set up**. Press it again whenever you change something.
 
-   | Setting | Meaning |
+   | Field | Meaning |
    | --- | --- |
    | Bot | The bot that owns the cards. Empty when you have one bot. |
    | Mail: sender domains | Mail from these domains becomes a card (`vendor.com, alerts.example.org`). |
@@ -55,10 +57,9 @@ on it.
    | Jira site | `yourcompany.atlassian.net`. Tickets assigned to you or mentioning you. |
    | Slack member ID | Your mentions and direct messages. In Slack: profile → ⋯ → *Copy member ID*. |
    | Work day starts / ends | Jira and Slack are checked every 5 minutes in work hours (Monday to Friday), every 15 minutes outside them. |
+   | Model for Jira and Slack checks | A small, cheap model id for those frequent checks. Empty: the bot's own model. |
 
-2. Open the panel: `orca plugin open diwakersurya.cards-board --panel cards-board`, or pick **Cards**
-   in the right sidebar.
-3. **Setup** tab → **Set up**. Press it again (**Update setup**) whenever you change the settings.
+The same values are under Orca **Settings → Plugins → dwkr bot**.
 
 ## How it works
 

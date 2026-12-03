@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
-  "id": "cards-board",
-  "name": "Cards",
-  "version": "0.2.1",
+  "id": "dwkr-bot",
+  "name": "dwkr bot",
+  "version": "0.3.0",
   "description": "An Orca bot turns your mail, Jira tickets and Slack mentions into cards. This panel shows them on one screen: accept, snooze or clear each one, and the bot carries out what you accept.",
   "author": {
     "name": "diwakersurya",
@@ -20,7 +20,7 @@
   "contributes": {
     "panels": [
       {
-        "id": "cards-board",
+        "id": "cards",
         "title": "Cards",
         "icon": "layers",
         "entry": "src/panel.tsx",
@@ -87,6 +87,14 @@
         "default": 19,
         "minimum": 1,
         "maximum": 24
+      },
+      {
+        "key": "pollModel",
+        "title": "Model for Jira and Slack checks",
+        "description": "Model id for the frequent Jira and Slack checks, for example a small, cheap one. Empty: the bot's own model.",
+        "type": "string",
+        "default": "",
+        "maxLength": 80
       }
     ]
   },

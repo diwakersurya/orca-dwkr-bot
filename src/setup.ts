@@ -8,6 +8,8 @@ export type Settings = {
   slackUserId: string
   workStart: number
   workEnd: number
+  /** Model for poll runs; '' = the bot's own. */
+  pollModel: string
 }
 
 export const MAIL_NAME = 'Cards: mail'
@@ -51,7 +53,12 @@ export function readSettings(raw: Record<string, unknown>): { settings: Settings
     workStart = 9
     workEnd = 19
   }
-  return { settings: { bot, mailFrom, mailSubject, jiraSite, slackUserId, workStart, workEnd }, problems }
+  let pollModel = text('pollModel')
+  if (pollModel && !/^[\w.:-]+$/.test(pollModel)) {
+    problems.push(`Model "${pollModel}" is not a model id: using the bot's own.`)
+    pollModel = ''
+  }
+  return { settings: { bot, mailFrom, mailSubject, jiraSite, slackUserId, workStart, workEnd, pollModel }, problems }
 }
 
 /** The mail automation's `--on` rules; empty when mail is off. */
