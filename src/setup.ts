@@ -15,6 +15,19 @@ export type Settings = {
 export const MAIL_NAME = 'Cards: mail'
 export const POLL_NAME = 'Cards: Jira and Slack'
 export const POLL_SCRIPT = 'cards-poll-due.sh'
+export const ALLOW_SCRIPT = 'cards-allow.sh'
+
+/**
+ * The bot home's `.claude/settings.json` with the hook that runs the allow script (bot/cards-allow.sh,
+ * at `script`) before each shell command of the bot. Everything else in the file is kept, and an
+ * entry of ours from an earlier setup is replaced, not added twice.
+ */
+export function withAllowHook(settings: any, script: string): any {
+  const ours = (entry: any) => entry?.hooks?.some((hook: any) => String(hook?.command).includes(ALLOW_SCRIPT))
+  const others: any[] = (settings?.hooks?.PreToolUse ?? []).filter((entry: any) => !ours(entry))
+  const entry = { matcher: 'Bash', hooks: [{ type: 'command', command: `sh "${script}"` }] }
+  return { ...settings, hooks: { ...settings?.hooks, PreToolUse: [...others, entry] } }
+}
 
 const HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i
 

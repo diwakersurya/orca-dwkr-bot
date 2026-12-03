@@ -1,7 +1,8 @@
 // Pure card logic shared by the worker and the panel: no Node, no Orca imports.
 
 export type Reply = { label: string; detail?: string; recommended?: boolean }
-export type Group = 'triage' | 'decide' | 'doing'
+/** decide: an actionable card waiting for its action. info: a note to acknowledge. doing: the bot is on it. */
+export type Group = 'decide' | 'info' | 'doing'
 export type Priority = 'high' | 'medium' | 'low'
 export type Card = {
   n: number
@@ -20,7 +21,6 @@ export type Card = {
 }
 export type Pick = { n: number; label: string }
 
-const ACCEPT_QUESTION = 'Accept this card'
 const PRIORITY_LINE = /^(?:\*\*)?Priority:?(?:\*\*)?:?\s*(high|medium|low)\b/im
 const RANK = { high: 0, medium: 1, low: 2, '': 3 }
 const SOURCES: [host: string, name: string][] = [
@@ -45,7 +45,7 @@ export function simplify(item: any): Card {
     title: category ? fullTitle.slice(cut + 2) : fullTitle,
     category,
     priority: (PRIORITY_LINE.exec(item.description ?? '')?.[1].toLowerCase() ?? '') as Priority | '',
-    group: !needsYou ? 'doing' : ask.startsWith(ACCEPT_QUESTION) ? 'triage' : 'decide',
+    group: category === 'Info' ? 'info' : needsYou ? 'decide' : 'doing',
     source: SOURCES.find(([host]) => link.includes(host))?.[1] ?? (link ? 'Link' : ''),
     link,
     gist: item.question?.gist ?? '',
@@ -58,7 +58,7 @@ export function simplify(item: any): Card {
 /** Highest priority first; cards of one priority keep the order they came in (newest change first). */
 export const byPriority = (cards: Card[]): Card[] => [...cards].sort((a, b) => RANK[a.priority] - RANK[b.priority])
 
-/** The answer line the bot's cards skill applies: `Cards: #3 Actionable; #5 Reject`. */
+/** The line the bot's cards skill applies: `Cards: #3 Reply in the thread; #5 Clear; #8 Acknowledge`. */
 export function answerText(picks: Pick[]): string {
   return 'Cards: ' + picks.map((p) => `#${p.n} ${p.label}`).join('; ')
 }

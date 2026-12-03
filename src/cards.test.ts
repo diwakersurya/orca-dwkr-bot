@@ -15,21 +15,22 @@ test('maps an Orca item to a card and its group', () => {
   })
   assert.deepEqual(
     [triage.group, triage.category, triage.source, triage.title, triage.version],
-    ['triage', 'Actionable', 'Jira', 'review PR', 7]
+    ['decide', 'Actionable', 'Jira', 'review PR', 7]
   )
-  const decide = simplify({
+  const info = simplify({
     number: 4,
     title: 'Info: x',
     description: '**Priority:** High — the release waits on it\n\nFrom Slack',
     status: 'needs_you',
     question: { decisions: [{ question: 'Which action should I take?' }] }
   })
-  assert.equal(decide.group, 'decide')
+  // A note is acknowledged, never answered: its category decides, not its question.
+  assert.equal(info.group, 'info')
   const doing = simplify({ number: 5, title: 'No prefix: kept', status: 'in_progress' })
   assert.deepEqual([doing.group, doing.category, doing.title], ['doing', '', 'No prefix: kept'])
-  assert.deepEqual([triage.priority, decide.priority], ['', 'high'])
+  assert.deepEqual([triage.priority, info.priority], ['', 'high'])
   assert.equal(simplify({ number: 6, description: 'From mail\npriority: low' }).priority, 'low')
-  assert.deepEqual(byPriority([triage, doing, decide]).map((card) => card.n), [4, 3, 5])
+  assert.deepEqual(byPriority([triage, doing, info]).map((card) => card.n), [4, 3, 5])
 })
 
 test('builds the answer line and drops malformed picks', () => {

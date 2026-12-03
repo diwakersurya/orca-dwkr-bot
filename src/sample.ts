@@ -2,15 +2,11 @@
 import type { Card } from './cards'
 import type { SetupStatus } from './protocol'
 
-const accept = [
-  { label: 'Actionable', detail: 'I will offer actions next', recommended: true },
-  { label: 'Informational', detail: 'Keep as a note, nothing to do' }
-]
-
 export const SAMPLE: Card[] = [
-  { n: 3, version: 2, title: 'Review the pull request', category: 'Actionable', priority: 'medium', group: 'triage', source: 'Slack', link: 'https://slack.com/app_redirect?channel=C1', gist: 'A review was promised for tomorrow.', ask: 'Accept this card, and as what?', replies: accept, description: '**From:** Slack DM' },
-  { n: 7, version: 4, title: 'Ticket in implementation', category: 'Actionable', priority: 'high', group: 'decide', source: 'Jira', link: 'https://example.atlassian.net/browse/CO-1', gist: 'Pick what to do.', ask: 'Which action should I take?', replies: [{ label: 'Comment on the ticket', recommended: true }, { label: 'Nothing for now' }], description: '' },
-  { n: 9, version: 1, title: 'Plain note', category: 'Info', priority: '', group: 'doing', source: '', link: '', gist: '', ask: '', replies: [], description: '' }
+  { n: 3, version: 2, title: 'Review the pull request', category: 'Actionable', priority: 'medium', group: 'decide', source: 'Slack', link: 'https://slack.com/app_redirect?channel=C1', gist: 'A review was promised for tomorrow.', ask: 'Which action should I take?', replies: [{ label: 'Agent reviews the pull request', detail: 'Findings on this card', recommended: true }, { label: 'Reply in the thread', detail: 'Text on this card first' }], description: '**From:** Slack DM' },
+  { n: 7, version: 4, title: 'Ticket in implementation', category: 'Actionable', priority: 'high', group: 'decide', source: 'Jira', link: 'https://example.atlassian.net/browse/CO-1', gist: 'Pick what to do.', ask: 'Which action should I take?', replies: [{ label: 'Comment on the ticket', recommended: true }, { label: 'Agent triages it' }], description: '' },
+  { n: 9, version: 1, title: 'Survey closes on Friday', category: 'Info', priority: '', group: 'info', source: '', link: '', gist: 'Nothing to do.', ask: '', replies: [], description: '' },
+  { n: 11, version: 3, title: 'Fix the flaky test', category: 'Actionable', priority: '', group: 'doing', source: '', link: '', gist: '', ask: '', replies: [], description: '' }
 ]
 
 export const STATUS: SetupStatus = {

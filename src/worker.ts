@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { answerText, simplify, validPicks } from './cards'
 import type { AutomationState, SetupStatus } from './protocol'
-import { MAIL_NAME, POLL_NAME, POLL_SCRIPT, mailEvents, mailPrompt, pollPrompt, readSettings, type Settings } from './setup'
+import { ALLOW_SCRIPT, MAIL_NAME, POLL_NAME, POLL_SCRIPT, mailEvents, mailPrompt, pollPrompt, readSettings, withAllowHook, type Settings } from './setup'
 
 const ORCA = process.env.ORCA_CLI_COMMAND || 'orca'
 const run = promisify(execFile)
@@ -86,7 +86,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return {
         bot: bot.name,
         skill: skill !== null,
-        skillOld: skill !== null && skill !== (await botFile('SKILL.md')),
+        skillOld: skill !== null && (skill !== (await botFile('SKILL.md')) || (await readFile(join(homeOf(bot.name), 'bin', ALLOW_SCRIPT), 'utf8').catch(() => null)) !== (await botFile(ALLOW_SCRIPT))),
         mail: state(mail, mailEvents(s).length > 0),
         poll: state(poll, pollPrompt(s) !== null),
         sources,
@@ -117,6 +117,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     const script = join(home, 'bin', POLL_SCRIPT)
     await writeFile(script, await botFile(POLL_SCRIPT))
     await chmod(script, 0o755)
+    // The bot's own card commands run without a permission prompt (Claude Code reads this file in the bot's home).
+    const allow = join(home, 'bin', ALLOW_SCRIPT)
+    await writeFile(allow, await botFile(ALLOW_SCRIPT))
+    await chmod(allow, 0o755)
+    const claudeSettings = join(home, '.claude', 'settings.json')
+    let current: unknown
+    try {
+      current = JSON.parse(await readFile(claudeSettings, 'utf8').catch(() => '{}'))
+    } catch {
+      throw fail('bad_settings', `${claudeSettings} is not valid JSON. Fix or remove it, then press Save and update again.`)
+    }
+    await mkdir(join(home, '.claude'), { recursive: true })
+    await writeFile(claudeSettings, JSON.stringify(withAllowHook(current, allow), null, 2) + '\n')
 
     const { mail, poll } = await automationsOf(bot)
     const events = mailEvents(s)

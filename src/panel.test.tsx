@@ -4,7 +4,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import { SAMPLE, STATUS } from './sample'
 
-test('picks, snoozes and clears cards, and sends the bot one message', async () => {
+test('closes cards here, and sends only the picked actions to the bot', async () => {
   const sentPicks: unknown[] = []
   // Stands in for src/worker.ts: what each plugin.request answers.
   const host = mockHost({
@@ -19,17 +19,20 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
     }
   })
   const view = await mount(panel, { host })
-  assert.ok(view.find({ text: 'To triage (1)' }))
+  assert.ok(view.find({ text: 'Pick an action (2)' }))
+  assert.ok(view.find({ text: 'For your information (1)' }))
   assert.ok(view.find({ text: 'In hand (1)' }))
-  assert.equal(view.find({ text: 'Reject' }), null)
+  // The category is a label on the card, never something to pick.
+  assert.ok(view.find({ text: 'Actionable' }))
+  assert.equal(view.find({ testId: 'pick-3-Actionable' }), null)
   // A wrong icon path only shows a placeholder, so check each one is a file.
   const icons = view.findAll({ type: 'Image' }).map((image) => String(image.props.src))
   assert.equal(icons.length, 7)
+  for (const src of icons) assert.ok(existsSync(new URL(`../${src}`, import.meta.url)), src)
   // Highest priority first, and a card's link opens from its icon button.
   assert.ok(view.findAll({ type: 'Image' }).some((image) => image.props.alt === 'High priority'))
   await view.press({ testId: 'open-7' })
   assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: 'https://example.atlassian.net/browse/CO-1' }])
-  for (const src of icons) assert.ok(existsSync(new URL(`../${src}`, import.meta.url)), src)
 
   // Snooze hides the card here and tells the bot nothing.
   await view.press({ testId: 'snooze-7' })
@@ -39,24 +42,28 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
   await view.press({ text: 'Wake all' })
   assert.ok(view.find({ testId: 'clear-7' }))
 
-  // Clear hides the card at once and can be undone.
-  await view.press({ testId: 'clear-9' })
-  assert.equal(view.find({ testId: 'clear-9' }), null)
+  // Acknowledge closes a note here, at once, and can be undone. So does Clear on any other card.
+  await view.press({ testId: 'ack-9' })
+  assert.equal(view.find({ testId: 'ack-9' }), null)
   await view.press({ text: 'Undo' })
-  assert.ok(view.find({ testId: 'clear-9' }))
-  await view.press({ testId: 'clear-9' })
+  assert.ok(view.find({ testId: 'ack-9' }))
+  await view.press({ testId: 'ack-9' })
+  await view.press({ testId: 'clear-3' })
+  assert.equal(view.find({ testId: 'clear-3' }), null)
+  assert.equal(view.find({ text: 'For your information (1)' }), null)
+  assert.deepEqual(sentPicks, [])
 
+  // Only a picked action starts the bot; the cards closed here ride along for it to close.
   await view.press({ testId: 'suggested' })
-  await view.press({ testId: 'pick-7-Nothing for now' })
-  await view.press({ text: 'Send 2 to ranger' })
+  await view.press({ testId: 'pick-7-Agent triages it' })
+  await view.press({ text: 'Send 1 to ranger' })
   assert.deepEqual(sentPicks, [
-    { n: 3, label: 'Actionable' },
-    { n: 7, label: 'Nothing for now' },
-    { n: 9, label: 'Clear' }
+    { n: 7, label: 'Agent triages it' },
+    { n: 3, label: 'Clear' },
+    { n: 9, label: 'Acknowledge' }
   ])
-  assert.ok(view.find({ text: 'Sent: Actionable' }))
-  assert.equal(view.find({ testId: 'pick-3-Informational' }), null)
-  assert.equal(view.find({ testId: 'clear-9' }), null)
+  assert.ok(view.find({ text: 'Sent: Agent triages it' }))
+  assert.equal(view.find({ testId: 'pick-7-Comment on the ticket' }), null)
 
   // The Setup form saves into the plugin's settings.
   await view.select({ label: 'Cards' }, 'setup')
@@ -69,7 +76,7 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
   await view.unmount()
 })
 
-test('opens with the last cards when the worker cannot be read', async () => {
+test('opens with the last cards, and without the ones closed here, when the worker cannot be read', async () => {
   let down = false
   const host = mockHost({
     requests: {
@@ -81,11 +88,13 @@ test('opens with the last cards when the worker cannot be read', async () => {
     }
   })
   const first = await mount(panel, { host })
+  await first.press({ testId: 'ack-9' })
   const persisted = { plugin: { ...first.persisted.plugin } }
   await first.unmount()
   down = true
   const view = await mount(panel, { host, persisted })
   assert.ok(view.find({ text: /worker is down/ }))
   assert.ok(view.find({ testId: 'clear-7' }))
+  assert.equal(view.find({ testId: 'ack-9' }), null)
   await view.unmount()
 })

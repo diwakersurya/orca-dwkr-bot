@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>orca-dwkr-bot: Cards for Orca</title>
-<meta name="description" content="An Orca plugin: a bot turns your mail, Jira tickets and Slack mentions into cards, and one panel lets you accept, snooze or clear them.">
+<meta name="description" content="An Orca plugin: a bot turns your mail, Jira tickets and Slack mentions into cards, and one panel lets you pick an action for the bot, or acknowledge, snooze or clear them.">
 <style>
   :root { --bg:#f5f5f4; --surface:#fff; --text:#1c1917; --muted:#57534e; --line:#e7e5e4; --accent:#c2410c; --accent-text:#fff; --chip:#f0efed; }
   @media (prefers-color-scheme: dark) {
@@ -45,7 +45,7 @@
 <main>
   <h1>orca-dwkr-bot</h1>
   <p class="lead"><b>Cards for Orca.</b></p>
-  <p class="lead">An Orca plugin. One of your bots watches your mail, Jira and Slack and turns what needs you into cards. One panel shows them all: accept, snooze or clear, and the bot does what you accept.</p>
+  <p class="lead">An Orca plugin. One of your bots watches your mail, Jira and Slack and turns what needs you into cards. One panel shows them all: pick an action and the bot does it; acknowledge, snooze or clear the rest right there.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/diwakersurya/orca-dwkr-bot#install">Install</a>
     <a class="btn" href="https://github.com/diwakersurya/orca-dwkr-bot">Source on GitHub</a>
@@ -55,14 +55,14 @@
     <h3>#12 Review the pull request before Friday</h3>
     <p>A teammate asked for your review in a direct message; no reply from you yet.</p>
     <div class="chips"><span class="chip on">Actionable</span><span class="chip">Slack</span></div>
-    <div class="acts"><span>★ Actionable</span><span>Informational</span><span class="gap"></span><span class="quiet">Snooze ▾</span><span class="quiet">✕ Clear</span></div>
+    <div class="acts"><span>★ Agent reviews the pull request</span><span>Reply in the thread</span><span class="gap"></span><span class="quiet">Snooze</span><span class="quiet">✕ Clear</span></div>
   </div>
 
   <h2>How it works</h2>
   <ol class="flow">
     <li><b>Something reaches you</b><span>A mail, a Jira ticket, a Slack mention or DM.</span></li>
-    <li><b>The bot makes a card</b><span>Gist, what needs doing, a suggested action.</span></li>
-    <li><b>You pick in the panel</b><span>Accept, snooze 5 minutes to 1 week, or clear.</span></li>
+    <li><b>The bot makes a card</b><span>Gist, priority, and the actions that fit it. A note with nothing to do is marked Info.</span></li>
+    <li><b>You pick in the panel</b><span>An action to send to the bot. Or acknowledge, snooze or clear: those are done in the panel, without the bot.</span></li>
     <li><b>The bot acts</b><span>Slack reply, Jira comment, mail draft or an agent on your code. Result on the card.</span></li>
   </ol>
 

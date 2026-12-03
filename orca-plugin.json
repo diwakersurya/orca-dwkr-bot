@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "dwkr-bot",
   "name": "dwkr bot",
-  "version": "0.3.2",
-  "description": "An Orca bot turns your mail, Jira tickets and Slack mentions into cards. This panel shows them on one screen: accept, snooze or clear each one, and the bot carries out what you accept.",
+  "version": "0.4.0",
+  "description": "An Orca bot turns your mail, Jira tickets and Slack mentions into cards. This panel shows them on one screen: pick an action and the bot carries it out; acknowledge, snooze or clear the rest right there.",
   "author": {
     "name": "diwakersurya",
     "url": "https://github.com/diwakersurya"

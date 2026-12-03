@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { mailEvents, mailPrompt, pollPrompt, readSettings } from './setup'
+import { mailEvents, mailPrompt, pollPrompt, readSettings, withAllowHook } from './setup'
 
 test('keeps well-formed settings and reports the rest', () => {
   const { settings, problems } = readSettings({
@@ -34,4 +34,21 @@ test('builds the poll prompt only for the sources that are set', () => {
   assert.ok(jiraOnly.includes('https://acme.atlassian.net/browse/<KEY>') && jiraOnly.startsWith('Check Jira for') && !jiraOnly.includes('<@'))
   const both = pollPrompt({ ...off, jiraSite: 'acme.atlassian.net', slackUserId: 'U012ABCDEF' }) ?? ''
   assert.ok(both.includes('<@U012ABCDEF>') && both.includes('5. For each ticket'))
+})
+
+test('adds the permission hook once and keeps the other settings', () => {
+  const mine = { model: 'x', hooks: { Stop: [1], PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'lint' }] }] } }
+  const once = withAllowHook(mine, '/old home/bin/cards-allow.sh')
+  const twice = withAllowHook(once, '/home/bin/cards-allow.sh')
+  assert.deepEqual(twice, {
+    model: 'x',
+    hooks: {
+      Stop: [1],
+      PreToolUse: [
+        { matcher: 'Write', hooks: [{ type: 'command', command: 'lint' }] },
+        { matcher: 'Bash', hooks: [{ type: 'command', command: 'sh "/home/bin/cards-allow.sh"' }] }
+      ]
+    }
+  })
+  assert.equal(withAllowHook({}, '/h/bin/cards-allow.sh').hooks.PreToolUse.length, 1)
 })

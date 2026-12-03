@@ -32,8 +32,8 @@ import { byPriority, type Card, type Group, type Priority } from './cards'
 import type { SetupStatus } from './protocol'
 
 const SECTIONS: [Group, string][] = [
-  ['triage', 'To triage'],
-  ['decide', 'Waiting on your choice'],
+  ['decide', 'Pick an action'],
+  ['info', 'For your information'],
   ['doing', 'In hand']
 ]
 /** Colour icons are the plugin's own files (assets/*.png, drawn as the .svg beside each): Orca's built-in icons are one-colour glyphs. */
@@ -51,8 +51,10 @@ const SNOOZES = [
   { value: '86400000', label: '1 day' },
   { value: '604800000', label: '1 week' }
 ]
+/** The two ways to close a card here. No run of the bot is started for them. */
 const CLEAR = 'Clear'
-/** How long a cleared card can still be brought back before the bot is told to close it. */
+const ACKNOWLEDGE = 'Acknowledge'
+/** How long the Undo for a card closed here stays on screen. */
 const UNDO_MS = 8_000
 const REFRESH_MS = 60_000
 
@@ -78,11 +80,18 @@ const picks = atom<Record<string, string>>('picks', {}, { persist: 'plugin' })
 const sent = atom<Record<string, { label: string; version: number }>>('sent', {}, { persist: 'plugin' })
 /** Card number -> time (ms) until which the card is hidden here. The panel's own; the bot is not told. */
 const snoozed = atom<Record<string, number>>('snoozed', {}, { persist: 'plugin' })
-/** Cleared cards the bot has not been told about yet (the undo window, or a failed send). */
-const clearing = atom<number[]>('clearing', [], { persist: 'plugin' })
+/**
+ * Card number -> how it was closed here (Clear or Acknowledge) and the card version it was closed at.
+ * Such a card is hidden at once, and no run of the bot is started for it. Only a bot can close the
+ * item in Orca, so the next Send names it and the bot closes it then. A card the bot changes after
+ * that (something new on the same thread) comes back.
+ */
+const resolved = atom<Record<string, { label: string; version: number }>>('resolved', {}, { persist: 'plugin' })
+/** The cards just closed here, while their Undo is on screen. */
+const undoable = atom<number[]>([])
 
-let clearTimer: ReturnType<typeof setTimeout> | undefined
-const stopClearTimer = () => clearTimeout(clearTimer)
+let undoTimer: ReturnType<typeof setTimeout> | undefined
+const stopUndoTimer = () => clearTimeout(undoTimer)
 /** In Node (tests, checks) a pending timer must not keep the process alive. */
 const unref = (timer: any) => timer?.unref?.()
 const message = (error: any, fallback: string): string => error?.message || fallback
@@ -93,10 +102,11 @@ const sentFor = (card: Card) => {
   return record?.version === card.version ? record.label : ''
 }
 const isSnoozed = (card: Card) => read(snoozed)[card.n] > Date.now()
-const isCleared = (card: Card) => sentFor(card) === CLEAR || read(clearing).includes(card.n)
-const pickable = (card: Card) => card.replies.length > 0 && !sentFor(card)
-/** The cards on the board: not snoozed here, not cleared. */
-const onBoard = () => (read(cards) ?? []).filter((card) => !isSnoozed(card) && !isCleared(card))
+const isResolved = (card: Card) => read(resolved)[card.n]?.version === card.version
+/** An actionable card whose action has not been sent yet. */
+const pickable = (card: Card) => card.group === 'decide' && card.replies.length > 0 && !sentFor(card)
+/** The cards on the board: not snoozed here, not closed here. */
+const onBoard = () => (read(cards) ?? []).filter((card) => !isSnoozed(card) && !isResolved(card))
 
 async function load(): Promise<void> {
   set(busy, true)
@@ -104,6 +114,11 @@ async function load(): Promise<void> {
     const answer = await plugin.request('cards.list')
     set(cards, answer.cards)
     set(botName, answer.bot)
+    // A card closed here that the bot has closed since is gone from the list: forget it.
+    const open = new Set(answer.cards.map((card) => String(card.n)))
+    if (Object.keys(read(resolved)).some((n) => !open.has(n))) {
+      update(resolved, (current) => Object.fromEntries(Object.entries(current).filter(([n]) => open.has(n))))
+    }
     set(failure, '')
   } catch (error) {
     set(failure, message(error, 'Could not read the cards'))
@@ -150,19 +165,23 @@ function snooze(card: Card, ms: string): void {
   update(picks, without(card.n))
 }
 
-/** Hides the card at once; the bot is told after the undo window, or with the next Send. */
-function clear(card: Card): void {
+/** Closes the card here, at once. Nothing is sent to the bot for it. */
+function resolve(card: Card, label: string): void {
   set(notice, '')
-  update(clearing, (current) => [...current.filter((n) => n !== card.n), card.n])
+  update(resolved, (current) => ({ ...current, [card.n]: { label, version: card.version } }))
   update(picks, without(card.n))
-  stopClearTimer()
-  clearTimer = setTimeout(() => void send(false), UNDO_MS)
-  unref(clearTimer)
+  update(opened, without(card.n))
+  update(undoable, (current) => [...current.filter((n) => n !== card.n), card.n])
+  stopUndoTimer()
+  undoTimer = setTimeout(() => set(undoable, []), UNDO_MS)
+  unref(undoTimer)
 }
 
-function undoClear(): void {
-  stopClearTimer()
-  set(clearing, [])
+function undoResolve(): void {
+  stopUndoTimer()
+  const back = read(undoable)
+  update(resolved, (current) => Object.fromEntries(Object.entries(current).filter(([n]) => !back.includes(Number(n)))))
+  set(undoable, [])
 }
 
 /** The picks that still match a card on the board with that button. */
@@ -173,25 +192,21 @@ function chosen(): { card: Card; label: string }[] {
     .map((card) => ({ card, label: picked[card.n] }))
 }
 
-/** Sends the cleared cards, and with `withPicks` the picked answers too, as one run of the bot. */
-async function send(withPicks: boolean): Promise<void> {
-  stopClearTimer()
-  const all = read(cards) ?? []
-  const answers = withPicks ? chosen() : []
-  const cleared = read(clearing).flatMap((n) => all.find((card) => card.n === n) ?? [])
-  const records = [...answers, ...cleared.map((card) => ({ card, label: CLEAR }))]
-  if (!records.length) return set(clearing, [])
+/** Sends the picked actions as one run of the bot. The cards closed here ride along, for the bot to close. */
+async function send(): Promise<void> {
+  const answers = chosen()
+  if (!answers.length) return
+  const closed = (read(cards) ?? []).filter(isResolved).map((card) => ({ card, label: read(resolved)[card.n].label }))
   set(busy, true)
   try {
-    await plugin.request('cards.send', { picks: records.map(({ card, label }) => ({ n: card.n, label })) })
+    await plugin.request('cards.send', { picks: [...answers, ...closed].map(({ card, label }) => ({ n: card.n, label })) })
     update(sent, (current) => ({
       ...current,
-      ...Object.fromEntries(records.map(({ card, label }) => [card.n, { label, version: card.version }]))
+      ...Object.fromEntries(answers.map(({ card, label }) => [card.n, { label, version: card.version }]))
     }))
-    if (withPicks) set(picks, {})
-    set(clearing, [])
+    set(picks, {})
     set(failure, '')
-    set(notice, answers.length ? `Sent ${records.length} to ${bot()}. The cards move within a minute or two.` : '')
+    set(notice, `Sent ${answers.length} to ${bot()}. The cards move within a minute or two.`)
   } catch (error) {
     set(failure, message(error, 'Could not send to the bot'))
   } finally {
@@ -200,10 +215,7 @@ async function send(withPicks: boolean): Promise<void> {
 }
 
 export function setup(ctx: PanelContext): void {
-  void load().then(() => {
-    // Cleared cards left over from a closed panel or a failed send.
-    if (read(clearing).length) void send(false)
-  })
+  void load()
   void plugin.request('setup.status').then((answer) => {
     set(status, answer)
     // First run: land on Setup instead of an empty board.
@@ -214,7 +226,7 @@ export function setup(ctx: PanelContext): void {
   // snoozed ones come back without a press.
   const timer = setInterval(() => read(ctx.visible) && !read(busy) && void load(), REFRESH_MS)
   unref(timer)
-  ctx.subscriptions.push({ dispose: () => (clearInterval(timer), stopClearTimer()) })
+  ctx.subscriptions.push({ dispose: () => (clearInterval(timer), stopUndoTimer()) })
 }
 
 /** A small icon-only control of a card; `key` is also its test id. */
@@ -238,7 +250,7 @@ function cardView(card: Card) {
         {card.description ? action(`details-${card.n}`, part === 'details' ? 'collapse' : 'expand', 'Details', () => toggle(card, 'details')) : null}
         {card.link ? action(`open-${card.n}`, 'open-external', `Open in ${card.source}`, () => shell.openExternal(card.link)) : null}
         {action(`snooze-${card.n}`, 'bell', 'Snooze', () => toggle(card, 'snooze'))}
-        {action(`clear-${card.n}`, 'close', 'Clear: close this card for good', () => clear(card))}
+        {card.group === 'info' ? null : action(`clear-${card.n}`, 'close', 'Clear: close this card. Nothing is sent to the bot.', () => resolve(card, CLEAR))}
       </Row>
       {card.gist ? <Text size="xs" muted>{card.gist}</Text> : null}
       {part === 'details' ? <Markdown content={card.description} /> : null}
@@ -258,10 +270,14 @@ function cardView(card: Card) {
           card.category ? <Badge key="category" tone={card.category === 'Actionable' ? 'warning' : 'neutral'}>{card.category}</Badge> : null,
           wasSent ? (
             <Badge key="sent" tone="success">{`Sent: ${wasSent}`}</Badge>
+          ) : card.group === 'info' ? (
+            <Button key={`ack-${card.n}`} size="xs" variant="outline" icon="check" tooltip="Close this card. Nothing is sent to the bot." onPress={() => resolve(card, ACKNOWLEDGE)}>
+              Acknowledge
+            </Button>
           ) : (
-            <Text key="ask" size="xs" muted>{card.replies.length || card.group !== 'doing' ? card.ask : `${bot()} is on it.`}</Text>
+            <Text key="ask" size="xs" muted>{card.group === 'doing' ? `${bot()} is on it.` : card.ask}</Text>
           ),
-          ...(wasSent ? [] : card.replies).map((reply) => (
+          ...(pickable(card) ? card.replies : []).map((reply) => (
             <Button
               key={`pick-${card.n}-${reply.label}`}
               size="xs"
@@ -283,18 +299,18 @@ function cardView(card: Card) {
 function boardView() {
   const list = read(cards)
   const board = onBoard()
-  const asleep = (list ?? []).filter((card) => isSnoozed(card) && !isCleared(card)).length
-  const undo = read(clearing)
+  const asleep = (list ?? []).filter((card) => isSnoozed(card) && !isResolved(card)).length
+  const undo = read(undoable)
   const count = chosen().length
   const working = read(busy)
   return (
     <Stack gap="md">
       {list === null && !read(failure) ? [1, 2, 3].map((n) => <Skeleton key={`loading-${n}`} shape="block" lines={3} label="Reading cards" />) : null}
       {undo.length ? (
-        <Callout key="undo" tone="neutral" icon="delete" title="Cleared">
+        <Callout key="undo" tone="neutral" icon="check" title="Closed">
           <Row gap="sm" align="center" justify="between">
-            <Text>{`${undo.map((n) => `#${n}`).join(', ')} will be closed in a few seconds.`}</Text>
-            <Button key="undo-clear" size="sm" variant="outline" onPress={undoClear}>Undo</Button>
+            <Text>{`${undo.map((n) => `#${n}`).join(', ')} closed here.`}</Text>
+            <Button key="undo-clear" size="sm" variant="outline" onPress={undoResolve}>Undo</Button>
           </Row>
         </Callout>
       ) : null}
@@ -303,7 +319,7 @@ function boardView() {
       ) : null}
       {board.length ? (
         <Row gap="xs" align="center">
-          <Button key="send" size="sm" icon="check" disabled={!count || working} onPress={() => send(true)}>
+          <Button key="send" size="sm" icon="check" disabled={!count || working} onPress={() => send()}>
             {count ? `Send ${count} to ${bot()}` : `Send to ${bot()}`}
           </Button>
           <IconButton key="suggested" icon="star" label={`Pick what ${bot()} suggests on every card`} size="sm" variant="ghost" onPress={pickSuggested} />
@@ -406,7 +422,7 @@ function setupView() {
         </Button>
       </Row>
       <Text size="xs" muted>
-        This installs the card skill and the poll script in the bot's home folder and creates or updates the bot's two automations. Mail needs Gmail connected to the bot; Jira and Slack need those tools on the bot's agent.
+        This installs the card skill, the poll script and a rule that lets the bot change its own cards without asking you, all in the bot's home folder, and creates or updates the bot's two automations. Mail needs Gmail connected to the bot; Jira and Slack need those tools on the bot's agent.
       </Text>
     </Stack>
   )
