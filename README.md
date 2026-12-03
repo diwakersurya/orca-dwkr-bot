@@ -90,8 +90,8 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
   `bin/cards-allow.sh`, see below), adds one hook to the home's `.claude/settings.json`, and creates
   two automations for the bot: `Cards: mail` (starts on matching mail) and `Cards: Jira and Slack`
   (the poller).
-- The actions you send reach the bot as a one-time automation that runs in the bot's chat within
-  about a minute and deletes itself.
+- An action you press reaches the bot as a one-time automation in the bot's chat, which the plugin
+  starts itself and then removes: the bot's run begins a second or two after the press.
 - A card counts as handed to the bot once it asks anything other than its first question ("Which
   action should I take?") or is no longer in Needs you. Pause is the item status Waiting with a note
   that starts "Paused", which the bot sets when you tell it to pause in its chat; the panel shows
@@ -113,7 +113,7 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 ## Privacy and access
 
 - The plugin runs a Node worker because a sandboxed panel cannot read a bot's items. The worker
-  only runs the `orca` CLI (`bot list`, `bot item list`, `bot chats open`, `automations list/create/edit`) and writes
+  only runs the `orca` CLI (`bot list`, `bot item list`, `bot chats open`, `automations list/create/edit/run/runs/remove`) and writes
   the three files and the hook above into the bot's home folder.
 - No network calls, no telemetry, no keys or tokens stored. Your mail, tickets and messages are read
   by your own bot through the connections you already gave it.
@@ -137,6 +137,11 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
   can't be checked before it runs"). Orca tells a bot to spell its CLI `"${ORCA_CLI_COMMAND:-orca}"`,
   and Claude Code asks about such a command whatever the allow rules say (an allow rule for it was
   tried and did not help). A `PreToolUse` hook can answer instead: `bin/cards-allow.sh`.
+- **A pressed action took a minute or more to reach the bot.** It was a one-time automation due in
+  5 seconds, but Orca's scheduler looks once a minute (measured: the run started 63 s after the
+  press). `orca automations run <id>` starts it in about a second, but then the scheduler runs it a
+  second time. So the automation is created with `--disabled`, run by hand, and removed once its run
+  shows `dispatchedAt` (removing it then does not stop the run).
 - **`cannot import "./panel.sample"`.** Orca's loader reads a dot in a file name as its extension:
   name files `sample.ts`, not `panel.sample.ts`.
 - **The bot did not know a new button.** After an update the bot answered "Pause isn't one of this

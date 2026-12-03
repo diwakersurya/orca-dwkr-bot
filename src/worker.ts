@@ -40,6 +40,35 @@ const botFile = (name: string) => readFile(new URL(`../bot/${name}`, import.meta
 
 type Automation = { id: string; name: string; enabled: boolean; bot?: { botId: string } }
 
+/**
+ * Hands a prompt to the bot as a one-time automation that this starts itself. (Bot mail needs an
+ * agent terminal as sender, which a plugin has not.) Left to Orca's scheduler, which looks once a
+ * minute, the run started about a minute after the press. So the automation is made disabled (the
+ * scheduler never runs it a second time), run by hand at once, and removed when Orca has handed
+ * the run to the chat.
+ */
+export async function tellBot(bot: string, name: string, prompt: string, runsIn = 'chat'): Promise<void> {
+  // Never reached: the automation is disabled. --once needs a time.
+  const by = new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d+Z$/, '+00:00')
+  const made = await orcaJson(['automations', 'create', '--bot', bot, '--once', '--by', by, '--disabled', '--runs-in', runsIn, '--name', name, '--prompt', prompt])
+  const id: string = made.automation.id
+  let handedOver = false
+  try {
+    await orcaCli(['automations', 'run', id])
+    // Each look is one orca call, about a second.
+    for (let looks = 0; looks < 8 && !handedOver; looks++) {
+      const [latest] = (await orcaJson(['automations', 'runs', '--id', id])).runs ?? []
+      handedOver = Boolean(latest?.dispatchedAt || latest?.launchedAt)
+    }
+  } catch (error) {
+    // Not started: do not leave it behind.
+    await orcaCli(['automations', 'remove', id]).catch(() => {})
+    throw error
+  }
+  // ponytail: a run Orca has not handed over in that time keeps its automation, since removing it could drop the run. It is disabled, so it never runs again; remove such leftovers in a later send if they pile up.
+  if (handedOver) await orcaCli(['automations', 'remove', id]).catch(() => {})
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   const settings = async () => readSettings(await orca.settings.get())
 
@@ -154,14 +183,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const valid = validPicks(picks)
     if (!valid.length) throw fail('no_picks', 'No answer picked')
     const bot = await ownerBot((await settings()).settings.bot)
-    // A one-shot automation is the route in: it runs once in the bot's Chat within about a minute
-    // and is then deleted. (Bot mail needs an agent terminal as sender, which a plugin has not.)
-    const by = new Date(Date.now() + 5_000).toISOString().replace(/\.\d+Z$/, '+00:00')
-    await orcaCli([
-      'automations', 'create', '--bot', bot.name, '--once', '--by', by, '--runs-in', 'chat',
-      '--name', `Cards panel: ${valid.length} answer${valid.length === 1 ? '' : 's'}`,
-      '--prompt', sendPrompt(valid)
-    ])
+    await tellBot(bot.name, `Cards panel: ${valid.length} answer${valid.length === 1 ? '' : 's'}`, sendPrompt(valid))
     return { sent: valid.length }
   })
 
