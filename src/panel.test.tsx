@@ -6,6 +6,7 @@ import { SAMPLE, STATUS } from './sample'
 
 test('closes cards here, and sends only the picked actions to the bot', async () => {
   const sentPicks: unknown[] = []
+  const openedChats: unknown[] = []
   // Stands in for src/worker.ts: what each plugin.request answers.
   const host = mockHost({
     requests: {
@@ -13,6 +14,10 @@ test('closes cards here, and sends only the picked actions to the bot', async ()
       'cards.send': ({ picks }) => {
         sentPicks.push(...picks)
         return { sent: picks.length }
+      },
+      'cards.openChat': ({ chat }) => {
+        openedChats.push(chat)
+        return { opened: true }
       },
       'setup.status': () => STATUS,
       'setup.apply': () => STATUS
@@ -22,17 +27,30 @@ test('closes cards here, and sends only the picked actions to the bot', async ()
   assert.ok(view.find({ text: 'Pick an action (2)' }))
   assert.ok(view.find({ text: 'For your information (1)' }))
   assert.ok(view.find({ text: 'In hand (1)' }))
+  assert.ok(view.find({ text: 'Paused (1)' }))
   // The category is a label on the card, never something to pick.
   assert.ok(view.find({ text: 'Actionable' }))
   assert.equal(view.find({ testId: 'pick-3-Actionable' }), null)
   // A wrong icon path only shows a placeholder, so check each one is a file.
   const icons = view.findAll({ type: 'Image' }).map((image) => String(image.props.src))
-  assert.equal(icons.length, 7)
+  assert.equal(icons.length, 8)
   for (const src of icons) assert.ok(existsSync(new URL(`../${src}`, import.meta.url)), src)
   // Highest priority first, and a card's link opens from its icon button.
   assert.ok(view.findAll({ type: 'Image' }).some((image) => image.props.alt === 'High priority'))
   await view.press({ testId: 'open-7' })
   assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: 'https://example.atlassian.net/browse/CO-1' }])
+
+  // A card handed to the bot is answered in the bot's chat: no answer buttons here, only the way there.
+  assert.equal(view.find({ testId: 'pick-11-Send it' }), null)
+  await view.press({ testId: 'answer-11' })
+  assert.deepEqual(openedChats, ['chat-2'])
+  // Pause and Resume go to the bot at once, and the card changes section without waiting for it.
+  await view.press({ testId: 'pause-11' })
+  await view.press({ testId: 'resume-13' })
+  assert.deepEqual(sentPicks.splice(0), [{ n: 11, label: 'Pause' }, { n: 13, label: 'Resume' }])
+  assert.ok(view.find({ text: 'Sent: Pause' }))
+  assert.equal(view.find({ testId: 'pause-11' }), null)
+  assert.ok(view.find({ testId: 'pause-13' }))
 
   // Snooze hides the card here and tells the bot nothing.
   await view.press({ testId: 'snooze-7' })

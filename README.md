@@ -4,8 +4,9 @@ Site: https://diwakersurya.github.io/orca-dwkr-bot/
 
 An Orca plugin. One of your Orca bots watches your mail, Jira and Slack and turns
 what needs you into **cards**. The **Cards** panel in Orca's right sidebar shows every open card on
-one screen. Pick an action on a card and the bot carries it out (a Slack reply, a Jira comment, a
-mail draft, an agent on your code); acknowledge, snooze or clear the rest right there, without the bot.
+one screen. Pick an action on a card and send it: from then on the bot carries it out with you in
+its own chat (a Slack reply, a Jira comment, a mail draft, an agent on your code) and marks the card
+done. Acknowledge, snooze or clear the rest right there, without the bot.
 
 ```
 mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pick an action ──> bot acts, result on the card
@@ -14,13 +15,18 @@ mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pic
 
 ## What you get
 
-- **Board**: cards grouped as *Pick an action*, *For your information* and *In hand*, highest
-  priority first. Each card is a few lines: an icon for its source and one for its priority (high,
+- **Board**: cards grouped as *Pick an action*, *For your information*, *In hand* and *Paused*,
+  highest priority first. Each card is a few lines: an icon for its source and one for its priority (high,
   medium, low), a label saying *Actionable* or *Info* (the bot decides both), a gist, and small icon
   buttons for details, opening the source, snooze and clear.
 - **Actions**: an actionable card comes with the actions that fit it as buttons (the bot's
   suggestion has a star). Pick one per card, or *Pick suggested*, then **Send** them all at once.
   Only this starts the bot.
+- **In hand**: a sent card is the bot's. It does the work in its own chat, asks you there when it
+  needs something (the text of a message to approve, a name), and marks the card done at the end.
+  The panel shows that the bot needs you, with a button that opens that chat.
+- **Pause and Resume**: put a card that is in hand aside when something more urgent comes up; the
+  bot stops work on it and notes where it stood. Resume it later from the *Paused* section.
 - **Acknowledge**: closes an *Info* card there and then.
 - **Clear**: closes any other card there and then. Both show *Undo* for a few seconds.
 - **Snooze**: hide a card for 5 minutes, 1 hour, 1 day or 1 week. It comes back on its own.
@@ -83,6 +89,9 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
   (the poller).
 - The actions you send reach the bot as a one-time automation that runs in the bot's chat within
   about a minute and deletes itself.
+- A card counts as handed to the bot once it asks anything other than its first question ("Which
+  action should I take?") or is no longer in Needs you. Pause is the item status Waiting with a note
+  that starts "Paused"; Pause and Resume are sent to the bot at once, as their own short run.
 - Acknowledge and Clear hide the card in the panel at once and start no bot run. Orca lets only a
   bot close an item, so the next Send names those cards and the bot closes them then. Until then the
   item stays open in Orca's own list. A card closed here comes back if the bot changes it later
@@ -100,7 +109,7 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 ## Privacy and access
 
 - The plugin runs a Node worker because a sandboxed panel cannot read a bot's items. The worker
-  only runs the `orca` CLI (`bot list`, `bot item list`, `automations list/create/edit`) and writes
+  only runs the `orca` CLI (`bot list`, `bot item list`, `bot chats open`, `automations list/create/edit`) and writes
   the three files and the hook above into the bot's home folder.
 - No network calls, no telemetry, no keys or tokens stored. Your mail, tickets and messages are read
   by your own bot through the connections you already gave it.

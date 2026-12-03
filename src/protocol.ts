@@ -22,6 +22,8 @@ declare module 'orca' {
     'cards.list': { output: { bot: string; cards: Card[] } }
     /** Hands the picked actions to the bot, with the cards closed in the panel for it to close. */
     'cards.send': { input: { picks: Pick[] }; output: { sent: number } }
+    /** Shows the bot chat a card belongs to, in Orca. */
+    'cards.openChat': { input: { chat: string }; output: { opened: boolean } }
     'setup.status': { output: SetupStatus }
     /** Installs the skill, the poll script and the permission hook in the bot's home and creates or updates the automations. */
     'setup.apply': { output: SetupStatus }

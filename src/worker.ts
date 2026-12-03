@@ -165,6 +165,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { sent: valid.length }
   })
 
+  orca.panels.handle('cards.openChat', async ({ chat }) => {
+    if (typeof chat !== 'string' || !/^[\w:-]{1,120}$/.test(chat)) throw fail('no_chat', 'This card has no chat to open')
+    const bot = await ownerBot((await settings()).settings.bot)
+    await orcaCli(['bot', 'chats', 'open', chat, '--bot', bot.name, '--focus'])
+    return { opened: true }
+  })
+
   orca.panels.handle('setup.status', status)
 
   orca.panels.handle('setup.apply', async () => {

@@ -34,7 +34,8 @@ import type { SetupStatus } from './protocol'
 const SECTIONS: [Group, string][] = [
   ['decide', 'Pick an action'],
   ['info', 'For your information'],
-  ['doing', 'In hand']
+  ['doing', 'In hand'],
+  ['paused', 'Paused']
 ]
 /** Colour icons are the plugin's own files (assets/*.png, drawn as the .svg beside each): Orca's built-in icons are one-colour glyphs. */
 // ponytail: Image's smallest size is 40px, so a fixed Box sets the icon size.
@@ -54,6 +55,9 @@ const SNOOZES = [
 /** The two ways to close a card here. No run of the bot is started for them. */
 const CLEAR = 'Clear'
 const ACKNOWLEDGE = 'Acknowledge'
+/** For a card the bot already works on. These do go to the bot, at once: only it can stop its work or take it up again. */
+const PAUSE = 'Pause'
+const RESUME = 'Resume'
 /** How long the Undo for a card closed here stays on screen. */
 const UNDO_MS = 8_000
 const REFRESH_MS = 60_000
@@ -111,6 +115,11 @@ const isSnoozed = (card: Card) => read(snoozed)[card.n] > Date.now()
 // ponytail: up to 0.3.2 a Clear was a sent pick; one the bot never applied still counts as closed here. Drop this fallback once no such record can be left.
 const closedAs = (card: Card) => read(resolved)[card.n] ?? (read(sent)[card.n]?.label === CLEAR ? read(sent)[card.n] : undefined)
 const isResolved = (card: Card) => closedAs(card)?.version === card.version
+/** The section a card shows in. A Pause or Resume just sent counts at once, before the bot has applied it. */
+const groupOf = (card: Card): Group => {
+  const told = sentFor(card)
+  return told === PAUSE ? 'paused' : told === RESUME ? 'doing' : card.group
+}
 /** An actionable card whose action has not been sent yet. */
 const pickable = (card: Card) => card.group === 'decide' && card.replies.length > 0 && !sentFor(card)
 /** The cards on the board: not snoozed here, not closed here. */
@@ -200,10 +209,12 @@ function chosen(): { card: Card; label: string }[] {
     .map((card) => ({ card, label: picked[card.n] }))
 }
 
-/** Sends the picked actions as one run of the bot. The cards closed here ride along, for the bot to close. */
-async function send(): Promise<void> {
-  const answers = chosen()
-  if (!answers.length) return
+/**
+ * One run of the bot for these cards. The cards closed here ride along, for the bot to close.
+ * True when the bot got them.
+ */
+async function deliver(answers: { card: Card; label: string }[], done: string): Promise<boolean> {
+  if (!answers.length) return false
   const closed = (read(cards) ?? []).filter(isResolved).map((card) => ({ card, label: closedAs(card)!.label }))
   set(busy, true)
   try {
@@ -212,13 +223,33 @@ async function send(): Promise<void> {
       ...current,
       ...Object.fromEntries(answers.map(({ card, label }) => [card.n, { label, version: card.version, at: Date.now() }]))
     }))
-    set(picks, {})
     set(failure, '')
-    set(notice, `Sent ${answers.length} to ${bot()}. The cards move within a minute or two.`)
+    set(notice, done)
+    return true
   } catch (error) {
     set(failure, message(error, 'Could not send to the bot'))
+    return false
   } finally {
     set(busy, false)
+  }
+}
+
+/** Sends the picked actions. From then on a card is the bot's: the rest happens in the bot's own chat. */
+async function send(): Promise<void> {
+  const answers = chosen()
+  if (await deliver(answers, `Sent ${answers.length} to ${bot()}. The cards move within a minute or two.`)) set(picks, {})
+}
+
+/** Pause and Resume go to the bot at once: it is the one working on the card. */
+const tell = (card: Card, label: string) =>
+  deliver([{ card, label }], label === PAUSE ? `Told ${bot()} to put #${card.n} aside.` : `Told ${bot()} to pick #${card.n} up again.`)
+
+async function openChat(card: Card): Promise<void> {
+  try {
+    await plugin.request('cards.openChat', { chat: card.chat })
+    set(failure, '')
+  } catch (error) {
+    set(failure, message(error, 'Could not open the chat'))
   }
 }
 
@@ -238,7 +269,7 @@ export function setup(ctx: PanelContext): void {
 }
 
 /** A small icon-only control of a card; `key` is also its test id. */
-const action = (key: string, glyph: 'expand' | 'collapse' | 'open-external' | 'bell' | 'close', label: string, onPress: () => unknown) => (
+const action = (key: string, glyph: 'expand' | 'collapse' | 'open-external' | 'bell' | 'close' | 'bot' | 'pause', label: string, onPress: () => unknown) => (
   <IconButton key={key} icon={glyph} label={label} size="xs" variant="ghost" onPress={onPress} />
 )
 
@@ -247,6 +278,10 @@ function cardView(card: Card) {
   const wasSent = sentFor(card)
   const part = read(opened)[card.n]
   const source = card.source.toLowerCase()
+  const group = groupOf(card)
+  /** Handed to the bot: no answers here any more, only a way to its chat, Pause and Resume. */
+  const handed = group === 'doing' || group === 'paused'
+  const waits = group === 'doing' && card.needsYou
   return (
     <Box key={`card-${card.n}`} border radius="md" background="card" padding="sm" gap="xs">
       <Row gap="xs" align="center">
@@ -257,8 +292,10 @@ function cardView(card: Card) {
         </Box>
         {card.description ? action(`details-${card.n}`, part === 'details' ? 'collapse' : 'expand', 'Details', () => toggle(card, 'details')) : null}
         {card.link ? action(`open-${card.n}`, 'open-external', `Open in ${card.source}`, () => shell.openExternal(card.link)) : null}
-        {action(`snooze-${card.n}`, 'bell', 'Snooze', () => toggle(card, 'snooze'))}
-        {card.group === 'info' ? null : action(`clear-${card.n}`, 'close', 'Clear: close this card. Nothing is sent to the bot.', () => resolve(card, CLEAR))}
+        {handed && card.chat && !waits ? action(`chat-${card.n}`, 'bot', `Open ${bot()}'s chat for this card`, () => openChat(card)) : null}
+        {group === 'doing' ? action(`pause-${card.n}`, 'pause', `Pause: ${bot()} puts this card aside until you resume it`, () => tell(card, PAUSE)) : null}
+        {handed ? null : action(`snooze-${card.n}`, 'bell', 'Snooze', () => toggle(card, 'snooze'))}
+        {group === 'info' ? null : action(`clear-${card.n}`, 'close', 'Clear: close this card. Nothing is sent to the bot.', () => resolve(card, CLEAR))}
       </Row>
       {card.gist ? <Text size="xs" muted>{card.gist}</Text> : null}
       {part === 'details' ? <Markdown content={card.description} /> : null}
@@ -278,13 +315,22 @@ function cardView(card: Card) {
           card.category ? <Badge key="category" tone={card.category === 'Actionable' ? 'warning' : 'neutral'}>{card.category}</Badge> : null,
           wasSent ? (
             <Badge key="sent" tone="success">{`Sent: ${wasSent}`}</Badge>
-          ) : card.group === 'info' ? (
+          ) : group === 'info' ? (
             <Button key={`ack-${card.n}`} size="xs" variant="outline" icon="check" tooltip="Close this card. Nothing is sent to the bot." onPress={() => resolve(card, ACKNOWLEDGE)}>
               Acknowledge
             </Button>
+          ) : group === 'paused' ? (
+            <Button key={`resume-${card.n}`} size="xs" variant="outline" icon="play" tooltip={`${bot()} picks this card up where it stopped`} onPress={() => tell(card, RESUME)}>
+              Resume
+            </Button>
           ) : (
-            <Text key="ask" size="xs" muted>{card.group === 'doing' ? `${bot()} is on it.` : card.ask}</Text>
+            <Text key="ask" size="xs" muted>
+              {group === 'decide' ? card.ask : waits ? `${bot()} needs you${card.ask ? `: ${card.ask}` : '.'}` : `${bot()} is on it.`}
+            </Text>
           ),
+          waits && card.chat && !wasSent ? (
+            <Button key={`answer-${card.n}`} size="xs" variant="outline" icon="bot" onPress={() => openChat(card)}>Answer in chat</Button>
+          ) : null,
           ...(pickable(card) ? card.replies : []).map((reply) => (
             <Button
               key={`pick-${card.n}-${reply.label}`}
@@ -341,7 +387,7 @@ function boardView() {
         </Row>
       ) : null}
       {SECTIONS.map(([group, title]) => {
-        const inGroup = byPriority(board.filter((card) => card.group === group))
+        const inGroup = byPriority(board.filter((card) => groupOf(card) === group))
         return inGroup.length ? (
           <Stack key={`section-${group}`} gap="xs">
             <Row gap="xs" align="center">

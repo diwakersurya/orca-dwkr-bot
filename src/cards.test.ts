@@ -28,6 +28,12 @@ test('maps an Orca item to a card and its group', () => {
   assert.equal(info.group, 'info')
   const doing = simplify({ number: 5, title: 'No prefix: kept', status: 'in_progress' })
   assert.deepEqual([doing.group, doing.category, doing.title], ['doing', '', 'No prefix: kept'])
+  // After the first question the card is the bot's: a later question is answered in its chat, not here.
+  const followUp = simplify({ number: 8, title: 'Actionable: reply', status: 'needs_you', chat: { id: 'c1' }, question: { decisions: [{ question: 'Send this Slack message?', replies: [{ label: 'Send it' }] }] } })
+  assert.deepEqual([followUp.group, followUp.needsYou, followUp.chat], ['doing', true, 'c1'])
+  const waiting = { number: 9, title: 'Actionable: fix', status: 'waiting' }
+  assert.equal(simplify({ ...waiting, wait: { text: 'Paused by your owner; Resume wakes me' } }).group, 'paused')
+  assert.equal(simplify({ ...waiting, wait: { text: 'CI on #12' } }).group, 'doing')
   assert.deepEqual([triage.priority, info.priority], ['', 'high'])
   assert.equal(simplify({ number: 6, description: 'From mail\npriority: low' }).priority, 'low')
   assert.deepEqual(byPriority([triage, doing, info]).map((card) => card.n), [4, 3, 5])
