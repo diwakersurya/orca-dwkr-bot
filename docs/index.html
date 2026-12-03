@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cards for Orca</title>
+<meta name="description" content="An Orca plugin: a bot turns your mail, Jira tickets and Slack mentions into cards, and one panel lets you accept, snooze or clear them.">
+<style>
+  :root { --bg:#f5f5f4; --surface:#fff; --text:#1c1917; --muted:#57534e; --line:#e7e5e4; --accent:#c2410c; --accent-text:#fff; --chip:#f0efed; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#121212; --surface:#1e1e1e; --text:#ececec; --muted:#a8a8a8; --line:#2c2c2c; --accent:#ffab91; --accent-text:#121212; --chip:#2a2a2a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 56px 16px 72px; }
+  h1 { font-size: clamp(2rem, 6vw, 3rem); line-height:1.1; margin:0 0 12px; letter-spacing:-0.02em; }
+  h2 { font-size:1.25rem; margin:48px 0 12px; }
+  p.lead { font-size:1.15rem; color:var(--muted); max-width: 60ch; margin:0 0 24px; }
+  a { color:var(--accent); }
+  .cta { display:flex; gap:12px; flex-wrap:wrap; margin: 0 0 40px; }
+  .btn { display:inline-block; padding:10px 18px; border-radius:8px; text-decoration:none; font-weight:600; border:1px solid var(--line); color:var(--text); background:var(--surface); }
+  .btn.primary { background:var(--accent); color:var(--accent-text); border-color:var(--accent); }
+  pre { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:14px 16px; overflow-x:auto; font:14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .flow { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin: 8px 0 0; padding:0; list-style:none; counter-reset: step; }
+  .flow li { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:14px; counter-increment: step; }
+  .flow li::before { content: counter(step); display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--accent); color:var(--accent-text); font-size:13px; font-weight:700; margin-bottom:8px; }
+  .flow b { display:block; }
+  .flow span { color:var(--muted); font-size:14px; }
+  .mock { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:18px; max-width:560px; }
+  .mock h3 { margin:0 0 4px; font-size:1rem; }
+  .mock p { margin:0 0 12px; color:var(--muted); font-size:14px; }
+  .chips, .acts { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .chip { background:var(--chip); border-radius:999px; padding:2px 10px; font-size:12px; font-weight:600; }
+  .chip.on { background:var(--accent); color:var(--accent-text); }
+  .acts { margin-top:14px; }
+  .acts span { border:1px solid var(--line); border-radius:6px; padding:5px 12px; font-size:13px; font-weight:600; }
+  .acts .gap { border:0; margin-left:auto; padding:0; }
+  .acts .quiet { color:var(--muted); }
+  ul.plain { padding-left: 20px; }
+  ul.plain li { margin: 6px 0; }
+  footer { margin-top:56px; color:var(--muted); font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cards for Orca</h1>
+  <p class="lead">An Orca plugin. One of your bots watches your mail, Jira and Slack and turns what needs you into cards. One panel shows them all: accept, snooze or clear, and the bot does what you accept.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/diwakersurya/orca-cards#install">Install</a>
+    <a class="btn" href="https://github.com/diwakersurya/orca-cards">Source on GitHub</a>
+  </div>
+
+  <div class="mock" role="img" aria-label="A sample card as the panel shows it">
+    <h3>#12 Review the pull request before Friday</h3>
+    <p>A teammate asked for your review in a direct message; no reply from you yet.</p>
+    <div class="chips"><span class="chip on">Actionable</span><span class="chip">Slack</span></div>
+    <div class="acts"><span>★ Actionable</span><span>Informational</span><span class="gap"></span><span class="quiet">Snooze ▾</span><span class="quiet">✕ Clear</span></div>
+  </div>
+
+  <h2>How it works</h2>
+  <ol class="flow">
+    <li><b>Something reaches you</b><span>A mail, a Jira ticket, a Slack mention or DM.</span></li>
+    <li><b>The bot makes a card</b><span>Gist, what needs doing, a suggested action.</span></li>
+    <li><b>You pick in the panel</b><span>Accept, snooze 5 minutes to 1 week, or clear.</span></li>
+    <li><b>The bot acts</b><span>Slack reply, Jira comment, mail draft or an agent on your code. Result on the card.</span></li>
+  </ol>
+
+  <h2>Install</h2>
+<pre>orca plugin install diwakersurya/orca-cards</pre>
+  <p>Then fill in what to watch under Orca Settings → Plugins → Cards, open the Cards panel and press <b>Set up</b> on its Setup tab. Full steps are in the <a href="https://github.com/diwakersurya/orca-cards#set-up">README</a>.</p>
+
+  <h2>Good to know</h2>
+  <ul class="plain">
+    <li>Nothing goes out under your name without a yes: the bot puts the text on the card and asks first.</li>
+    <li>No network calls, no telemetry, no keys stored. Your own bot reads your sources with the connections you gave it.</li>
+    <li>Every source is optional. Needs Orca 1.4.246 or newer and one bot.</li>
+  </ul>
+
+  <footer>MIT licensed. A hobby project, not affiliated with Orca.</footer>
+</main>
+</body>
+</html>

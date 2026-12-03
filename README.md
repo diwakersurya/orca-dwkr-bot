@@ -1,5 +1,7 @@
 # Cards for Orca
 
+Site: https://diwakersurya.github.io/orca-cards/
+
 An Orca plugin. One of your Orca bots watches your mail, Jira and Slack and turns
 what needs you into **cards**. The **Cards** panel in Orca's right sidebar shows every open card on
 one screen: accept it, snooze it or clear it, and the bot carries out what you accept (a Slack
@@ -34,7 +36,7 @@ Each source is optional. Leave its setting empty and it is off.
 ## Install
 
 ```sh
-orca plugin install <owner>/<this repository>
+orca plugin install diwakersurya/orca-cards
 ```
 
 Orca lists the access it asks for and prints the command to approve it. From a local copy:
@@ -54,7 +56,7 @@ on it.
    | Slack member ID | Your mentions and direct messages. In Slack: profile → ⋯ → *Copy member ID*. |
    | Work day starts / ends | Jira and Slack are checked every 5 minutes in work hours (Monday to Friday), every 15 minutes outside them. |
 
-2. Open the panel: `orca plugin open <publisher>.cards-board --panel cards-board`, or pick **Cards**
+2. Open the panel: `orca plugin open diwakersurya.cards-board --panel cards-board`, or pick **Cards**
    in the right sidebar.
 3. **Setup** tab → **Set up**. Press it again (**Update setup**) whenever you change the settings.
 
