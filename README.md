@@ -131,6 +131,9 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
   tried and did not help). A `PreToolUse` hook can answer instead: `bin/cards-allow.sh`.
 - **`cannot import "./panel.sample"`.** Orca's loader reads a dot in a file name as its extension:
   name files `sample.ts`, not `panel.sample.ts`.
+- **The bot did not know a new button.** After an update the bot answered "Pause isn't one of this
+  card's buttons": its chat is long-lived and it still went by the skill it had read before. Each run
+  from the panel now tells it to read the skill file again and says what the panel's own labels mean.
 - **A test never ends.** A timer in the panel keeps Node alive: call `unref()` on it.
 - **The panel took seconds to show cards.** Each `orca` call the worker makes costs about a second,
   and a read made two in a row (which bot, then its items). The worker now looks the bot up once per

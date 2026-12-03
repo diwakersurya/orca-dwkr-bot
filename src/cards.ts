@@ -76,6 +76,19 @@ export function answerText(picks: Pick[]): string {
   return 'Cards: ' + picks.map((p) => `#${p.n} ${p.label}`).join('; ')
 }
 
+/**
+ * What the bot is told for one press in the panel. The bot's chat is long-lived, so it may only
+ * remember an older copy of its skill: the run has it read the file again, and the panel's own
+ * labels are spelled out here too.
+ */
+export function sendPrompt(picks: Pick[]): string {
+  return `${answerText(picks)}
+
+Your owner pressed these in the Cards panel. First read skills/cards/SKILL.md in your home folder again, even if you read it before: it may have changed. Then apply each one as its "The Cards panel" section says.
+The panel's own labels mean the same on every card, whatever its buttons are: Clear = cancel the card. Acknowledge = close it as done. Pause = stop work on it and park it as Waiting with a note that starts "Paused". Resume = take a paused card up again. Any other label is the action picked on that card.
+End with one line saying what you applied.`
+}
+
 /** Picks arrive from the panel: keep only well-formed ones, so nothing odd reaches the mail. */
 export function validPicks(input: unknown): Pick[] {
   if (!Array.isArray(input)) return []

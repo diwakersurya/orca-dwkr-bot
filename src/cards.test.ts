@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { answerText, byPriority, simplify, validPicks } from './cards'
+import { answerText, byPriority, sendPrompt, simplify, validPicks } from './cards'
 
 test('maps an Orca item to a card and its group', () => {
   const triage = simplify({
@@ -49,4 +49,7 @@ test('builds the answer line and drops malformed picks', () => {
   ])
   assert.equal(answerText(picks), 'Cards: #3 Actionable')
   assert.deepEqual(validPicks('nope'), [])
+  // The bot may remember an older skill: the run names the file to read again and what Pause means.
+  const prompt = sendPrompt([{ n: 5, label: 'Pause' }])
+  assert.ok(prompt.startsWith('Cards: #5 Pause\n') && prompt.includes('skills/cards/SKILL.md') && prompt.includes('Pause = stop work'))
 })

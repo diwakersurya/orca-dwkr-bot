@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { answerText, simplify, validPicks } from './cards'
+import { sendPrompt, simplify, validPicks } from './cards'
 import type { AutomationState, SetupStatus } from './protocol'
 import { ALLOW_SCRIPT, MAIL_NAME, POLL_NAME, POLL_SCRIPT, mailEvents, mailPrompt, pollPrompt, readSettings, withAllowHook, type Settings } from './setup'
 
@@ -160,7 +160,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orcaCli([
       'automations', 'create', '--bot', bot.name, '--once', '--by', by, '--runs-in', 'chat',
       '--name', `Cards panel: ${valid.length} answer${valid.length === 1 ? '' : 's'}`,
-      '--prompt', `${answerText(valid)}\n\nYour owner picked these in the Cards panel. Apply them as "The Cards panel" in skills/cards/SKILL.md says, then end with one line saying what you applied.`
+      '--prompt', sendPrompt(valid)
     ])
     return { sent: valid.length }
   })
