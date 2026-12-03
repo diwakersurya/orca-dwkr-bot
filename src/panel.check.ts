@@ -1,5 +1,5 @@
 // `orca plugin check` renders the panel once per scenario. `requests` stands in for the worker,
-// so a check never runs the Orca CLI.
+// so a check never touches the bot's card files or the Orca CLI.
 import { defineCheck } from 'orca/testing'
 import { SAMPLE, STATUS } from './sample'
 

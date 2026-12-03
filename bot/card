@@ -1,0 +1,154 @@
+#!/bin/sh
+# The card store of the Cards plugin: one file per card in cards/ of the bot's home folder.
+# Installed by the plugin's Setup tab as bin/card. The bot runs it (skills/cards/SKILL.md); the
+# plugin's panel reads and changes the same files.
+#
+#   bin/card add --category Actionable|Info --priority high|medium|low --title "..." [--link URL]
+#                [--gist "one line"] [--body "markdown"] [--action "label | where its result goes"]...
+#   bin/card find URL            open cards made for that source
+#   bin/card list [--all]        open cards (or all): number, status, category, title
+#   bin/card show N
+#   bin/card set N [--status new|doing|needs-you|paused] [--ask "..."] [--note "..."] [--chat ID]
+#                  [--title "..."] [--gist "..."] [--priority ...] [--category ...] [--action "..."]...
+#   bin/card log N "what happened"
+#   bin/card done N ["the result"]
+#   bin/card drop N ["the reason"]
+#
+# A card file is front matter (one "key: value" per line, "action" once per action) and then the
+# body in Markdown; log lines are added at its end.
+set -eu
+DIR="$(cd "$(dirname "$0")/.." && pwd)/cards"
+mkdir -p "$DIR"
+
+die() { echo "card: $*" >&2; exit 2; }
+one() { printf '%s' "$1" | tr '\n\r' '  '; }
+stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+path() {
+  case "${1:-}" in '' | *[!0-9]*) die "not a card number: ${1:-}" ;; esac
+  [ -f "$DIR/$1.md" ] || die "no card $1"
+  printf '%s' "$DIR/$1.md"
+}
+# get FILE KEY: the value(s) of a front matter key.
+get() {
+  K="$2" awk 'NR == 1 { next } /^---$/ { exit } index($0, ENVIRON["K"] ": ") == 1 { print substr($0, length(ENVIRON["K"]) + 3) }' "$1"
+}
+# put FILE KEY VALUES: sets a front matter key to the values (one per line); none removes the key.
+put() {
+  K="$2" V="$3" awk '
+    function emit(  i) { if (!done) for (i = 1; i <= count; i++) print k ": " v[i]; done = 1 }
+    BEGIN { k = ENVIRON["K"]; count = split(ENVIRON["V"], v, "\n") }
+    NR == 1 { print; next }
+    !body && /^---$/ { emit(); body = 1; print; next }
+    !body && index($0, k ": ") == 1 { emit(); next }
+    { print }
+  ' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+touch_card() { put "$1" updated "$(stamp)"; }
+note() { printf -- '- %s %s\n' "$(stamp)" "$(one "$2")" >> "$1"; }
+category() { case "$1" in Actionable | Info) ;; *) die "--category is Actionable or Info" ;; esac; }
+priority() { case "$1" in high | medium | low) ;; *) die "--priority is high, medium or low" ;; esac; }
+rows() { # rows all|open [LINK]
+  for f in "$DIR"/[0-9]*.md; do
+    [ -f "$f" ] || continue
+    status=$(get "$f" status)
+    [ "$1" = all ] || case "$status" in done | dropped) continue ;; esac
+    [ -z "${2:-}" ] || [ "$(get "$f" link)" = "$2" ] || continue
+    n=${f##*/}
+    echo "${n%.md} $status $(get "$f" category): $(get "$f" title)"
+  done
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case "$command" in
+  add)
+    category='' priority='' title='' link='' gist='' body='' actions=''
+    while [ $# -gt 0 ]; do
+      [ $# -ge 2 ] || die "$1 needs a value"
+      case "$1" in
+        --category) category=$2 ;;
+        --priority) priority=$2 ;;
+        --title) title=$(one "$2") ;;
+        --link) link=$(one "$2") ;;
+        --gist) gist=$(one "$2") ;;
+        --body) body=$2 ;;
+        --action) actions="$actions$(one "$2")
+" ;;
+        *) die "unknown option $1" ;;
+      esac
+      shift 2
+    done
+    category "$category"
+    priority "$priority"
+    [ -n "$title" ] || die "--title is missing"
+    n=$(ls "$DIR" | sed -n 's/^\([0-9][0-9]*\)\.md$/\1/p' | sort -n | tail -1)
+    n=$((${n:-0} + 1))
+    # Two runs may add at once: the number belongs to the one that creates its file.
+    while ! (set -C; : > "$DIR/$n.md") 2> /dev/null; do n=$((n + 1)); done
+    {
+      printf -- '---\nstatus: new\ncategory: %s\npriority: %s\ntitle: %s\n' "$category" "$priority" "$title"
+      [ -z "$link" ] || printf 'link: %s\n' "$link"
+      [ -z "$gist" ] || printf 'gist: %s\n' "$gist"
+      printf '%s' "$actions" | while IFS= read -r action; do
+        [ -z "$action" ] || printf 'action: %s\n' "$action"
+      done
+      printf 'created: %s\nupdated: %s\n---\n%s\n' "$(stamp)" "$(stamp)" "$body"
+    } > "$DIR/$n.md.tmp"
+    mv "$DIR/$n.md.tmp" "$DIR/$n.md"
+    echo "$n"
+    ;;
+  find)
+    [ $# -eq 1 ] && [ -n "$1" ] || die "find takes the source link"
+    rows open "$1"
+    ;;
+  list)
+    if [ "${1:-}" = --all ]; then rows all; else rows open; fi
+    ;;
+  show)
+    cat "$(path "${1:-}")"
+    ;;
+  set)
+    f=$(path "${1:-}")
+    shift
+    [ $# -gt 0 ] || die "nothing to set"
+    actions='' newActions=''
+    while [ $# -gt 0 ]; do
+      [ $# -ge 2 ] || die "$1 needs a value"
+      case "$1" in
+        --status)
+          case "$2" in new | doing | needs-you | paused) ;; *) die "--status is new, doing, needs-you or paused; close a card with done or drop" ;; esac
+          put "$f" status "$2"
+          ;;
+        --priority) priority "$2"; put "$f" priority "$2" ;;
+        --category) category "$2"; put "$f" category "$2" ;;
+        --ask | --note | --chat | --title | --gist) put "$f" "${1#--}" "$(one "$2")" ;;
+        --action) newActions=1; actions="$actions$(one "$2")
+" ;;
+        *) die "unknown option $1" ;;
+      esac
+      shift 2
+    done
+    [ -z "$newActions" ] || put "$f" action "$(printf '%s' "$actions")"
+    touch_card "$f"
+    ;;
+  log)
+    f=$(path "${1:-}")
+    [ -n "${2:-}" ] || die "log takes the card number and a line of text"
+    note "$f" "$2"
+    touch_card "$f"
+    ;;
+  done | drop)
+    f=$(path "${1:-}")
+    if [ "$command" = done ]; then
+      put "$f" status done
+      note "$f" "Done: ${2:-finished}"
+    else
+      put "$f" status dropped
+      note "$f" "Dropped: ${2:-no reason given}"
+    fi
+    touch_card "$f"
+    ;;
+  *)
+    die "use add, find, list, show, set, log, done or drop (see the top of $0)"
+    ;;
+esac

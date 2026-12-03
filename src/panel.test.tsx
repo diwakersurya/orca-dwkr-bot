@@ -1,19 +1,29 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
 import { existsSync } from 'node:fs'
 import { assert, mockHost, mount, test } from 'orca/testing'
+import type { Card } from './cards'
 import * as panel from './panel'
 import { SAMPLE, STATUS } from './sample'
 
-test('closes cards here, and sends an action to the bot when it is pressed', async () => {
-  const sentPicks: unknown[] = []
+test('closes cards here, and hands an action to the bot when it is pressed', async () => {
+  let cards: Card[] = SAMPLE
+  const marks: unknown[] = []
+  const acts: unknown[] = []
   const openedChats: unknown[] = []
-  // Stands in for src/worker.ts: what each plugin.request answers.
+  const answer = () => ({ bot: 'ranger', cards })
+  // Stands in for src/worker.ts, which changes the card's file and answers with the cards after it.
   const host = mockHost({
     requests: {
-      'cards.list': () => ({ bot: 'ranger', cards: SAMPLE }),
-      'cards.send': ({ picks }) => {
-        sentPicks.push(...picks)
-        return { sent: picks.length }
+      'cards.list': answer,
+      'cards.mark': ({ n, status }) => {
+        marks.push({ n, status })
+        cards = status === 'new' ? [...cards, SAMPLE.find((card) => card.n === n)!] : cards.filter((card) => card.n !== n)
+        return answer()
+      },
+      'cards.act': ({ n, label }) => {
+        acts.push({ n, label })
+        cards = cards.map((card) => (card.n === n ? { ...card, group: 'doing', chat: 'chat-9' } : card))
+        return answer()
       },
       'cards.openChat': ({ chat }) => {
         openedChats.push(chat)
@@ -40,21 +50,19 @@ test('closes cards here, and sends an action to the bot when it is pressed', asy
   await view.press({ testId: 'open-7' })
   assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: 'https://example.atlassian.net/browse/CO-1' }])
 
-  // A card handed to the bot is answered in the bot's chat: no answer buttons here, only the way there.
-  assert.equal(view.find({ testId: 'pick-11-Send it' }), null)
+  // A card handed to the bot is answered in its own chat: here is only the way there.
   await view.press({ testId: 'answer-11' })
   assert.deepEqual(openedChats, ['chat-2'])
   // Pause, done and drop are said in that chat: a card in hand has no Pause and no Clear here.
   assert.equal(view.find({ testId: 'pause-11' }), null)
   assert.equal(view.find({ testId: 'clear-11' }), null)
-  // A paused card shows where the bot stopped. Resume goes to the bot at once, and the card is in hand without waiting for it.
-  assert.ok(view.find({ text: 'Paused: cause found, fix not written yet' }))
+  // A paused card shows where the bot stopped, and Resume starts the bot again.
+  assert.ok(view.find({ text: 'Cause found, fix not written yet' }))
   await view.press({ testId: 'resume-13' })
-  assert.deepEqual(sentPicks.splice(0), [{ n: 13, label: 'Resume' }])
-  assert.ok(view.find({ text: 'Sent: Resume' }))
+  assert.deepEqual(acts.splice(0), [{ n: 13, label: 'Resume' }])
   assert.ok(view.find({ text: 'In hand (2)' }))
 
-  // Snooze hides the card here and tells the bot nothing.
+  // Snooze hides the card here and changes nothing else.
   await view.press({ testId: 'snooze-7' })
   await view.press({ testId: 'snooze-7-3600000' })
   assert.equal(view.find({ testId: 'clear-7' }), null)
@@ -62,7 +70,7 @@ test('closes cards here, and sends an action to the bot when it is pressed', asy
   await view.press({ text: 'Wake all' })
   assert.ok(view.find({ testId: 'clear-7' }))
 
-  // Acknowledge closes a note here, at once, and can be undone. So does Clear on any other card.
+  // Acknowledge closes a note, Clear any card not yet handed over: at once, in the card's file, and with an Undo. The bot is not started.
   await view.press({ testId: 'ack-9' })
   assert.equal(view.find({ testId: 'ack-9' }), null)
   await view.press({ text: 'Undo' })
@@ -71,16 +79,17 @@ test('closes cards here, and sends an action to the bot when it is pressed', asy
   await view.press({ testId: 'clear-3' })
   assert.equal(view.find({ testId: 'clear-3' }), null)
   assert.equal(view.find({ text: 'For your information (1)' }), null)
-  assert.deepEqual(sentPicks, [])
+  assert.deepEqual(marks, [{ n: 9, status: 'done' }, { n: 9, status: 'new' }, { n: 9, status: 'done' }, { n: 3, status: 'dropped' }])
+  assert.deepEqual(acts, [])
 
-  // Pressing an action sends it at once: there is no Send button. The cards closed here are not named: the bot never hears of them.
+  // Pressing an action hands the card over at once: there is no Send button, and only that card is named.
   assert.equal(view.find({ testId: 'send' }), null)
   await view.press({ testId: 'pick-7-Agent triages it' })
-  assert.deepEqual(sentPicks, [{ n: 7, label: 'Agent triages it' }])
-  assert.ok(view.find({ text: 'Sent: Agent triages it' }))
+  assert.deepEqual(acts, [{ n: 7, label: 'Agent triages it' }])
+  assert.ok(view.find({ text: /Sent #7 to ranger: Agent triages it/ }))
   assert.equal(view.find({ testId: 'pick-7-Comment on the ticket' }), null)
-  // Sent, so the card is the bot's from now on.
   assert.ok(view.find({ text: 'In hand (3)' }))
+  assert.ok(view.find({ testId: 'chat-7' }))
 
   // The Setup form saves into the plugin's settings.
   await view.select({ label: 'Cards' }, 'setup')
@@ -93,7 +102,7 @@ test('closes cards here, and sends an action to the bot when it is pressed', asy
   await view.unmount()
 })
 
-test('opens with the last cards, and without the ones closed here, when the worker cannot be read', async () => {
+test('opens with the last cards when the worker cannot be read', async () => {
   let down = false
   const host = mockHost({
     requests: {
@@ -105,17 +114,12 @@ test('opens with the last cards, and without the ones closed here, when the work
     }
   })
   const first = await mount(panel, { host })
-  await first.press({ testId: 'ack-9' })
-  // Left by 0.3.2: a Clear that was sent and never applied, and a pick the bot never took up.
-  const old = { 3: { label: 'Clear', version: 2 }, 7: { label: 'Agent triages it', version: 4 } }
-  const persisted = { plugin: { ...first.persisted.plugin, sent: old } }
+  const persisted = first.persisted
   await first.unmount()
   down = true
   const view = await mount(panel, { host, persisted })
   assert.ok(view.find({ text: /worker is down/ }))
   assert.ok(view.find({ testId: 'clear-7' }))
-  assert.equal(view.find({ testId: 'ack-9' }), null)
-  assert.equal(view.find({ testId: 'clear-3' }), null)
   assert.ok(view.find({ testId: 'pick-7-Agent triages it' }))
   await view.unmount()
 })

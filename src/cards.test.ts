@@ -1,56 +1,53 @@
 import { assert, test } from 'orca/testing'
-import { answerText, byPriority, sendPrompt, simplify, validPicks } from './cards'
+import { actPrompt, byPriority, changed, toCard } from './cards'
 
-test('maps an Orca item to a card and its group', () => {
-  const triage = simplify({
-    number: 3,
-    version: 7,
-    title: 'Actionable: review PR',
-    status: 'needs_you',
-    links: [{ kind: 'url', ref: 'https://example.atlassian.net/browse/FE-1' }],
-    question: {
-      gist: 'g',
-      decisions: [{ question: 'Accept this card, and as what?', replies: [{ label: 'Actionable' }] }]
-    }
-  })
+const FILE = `---
+status: new
+category: Actionable
+priority: high
+title: Review: the pull request
+link: https://example.atlassian.net/browse/FE-1
+gist: A review was promised
+action: Agent reviews it | Notes in the chat
+action: Reply in the thread
+created: 2026-12-03T10:00:00Z
+---
+**From:** Jira
+---
+after a rule
+`
+
+test('reads a card file, and its group from its status', () => {
+  const card = toCard(7, FILE)!
   assert.deepEqual(
-    [triage.group, triage.category, triage.source, triage.title, triage.version],
-    ['decide', 'Actionable', 'Jira', 'review PR', 7]
+    [card.n, card.group, card.category, card.priority, card.source, card.title, card.gist],
+    [7, 'decide', 'Actionable', 'high', 'Jira', 'Review: the pull request', 'A review was promised']
   )
-  const info = simplify({
-    number: 4,
-    title: 'Info: x',
-    description: '**Priority:** High — the release waits on it\n\nFrom Slack',
-    status: 'needs_you',
-    question: { decisions: [{ question: 'Which action should I take?' }] }
-  })
-  // A note is acknowledged, never answered: its category decides, not its question.
-  assert.equal(info.group, 'info')
-  const doing = simplify({ number: 5, title: 'No prefix: kept', status: 'in_progress' })
-  assert.deepEqual([doing.group, doing.category, doing.title], ['doing', '', 'No prefix: kept'])
-  // After the first question the card is the bot's: a later question is answered in its chat, not here.
-  const followUp = simplify({ number: 8, title: 'Actionable: reply', status: 'needs_you', chat: { id: 'c1' }, question: { decisions: [{ question: 'Send this Slack message?', replies: [{ label: 'Send it' }] }] } })
-  assert.deepEqual([followUp.group, followUp.needsYou, followUp.chat], ['doing', true, 'c1'])
-  const waiting = { number: 9, title: 'Actionable: fix', status: 'waiting' }
-  const parked = simplify({ ...waiting, wait: { text: 'Paused: draft written, not sent' } })
-  assert.deepEqual([parked.group, parked.note], ['paused', 'Paused: draft written, not sent'])
-  assert.equal(simplify({ ...waiting, wait: { text: 'CI on #12' } }).group, 'doing')
-  assert.deepEqual([triage.priority, info.priority], ['', 'high'])
-  assert.equal(simplify({ number: 6, description: 'From mail\npriority: low' }).priority, 'low')
-  assert.deepEqual(byPriority([triage, doing, info]).map((card) => card.n), [4, 3, 5])
+  assert.deepEqual(card.replies, [{ label: 'Agent reviews it', detail: 'Notes in the chat', recommended: true }, { label: 'Reply in the thread', recommended: false }])
+  assert.equal(card.description, '**From:** Jira\n---\nafter a rule')
+  // A note is acknowledged, never answered: its category decides.
+  assert.equal(toCard(1, FILE.replace('Actionable', 'Info'))!.group, 'info')
+  // Handed to the bot: what it asks shows only while it waits, its note only while paused.
+  const asked = toCard(7, changed(FILE, { status: 'needs-you', ask: 'Send this\nmessage?', note: 'old', chat: 'c1' }))!
+  assert.deepEqual([asked.group, asked.needsYou, asked.ask, asked.note, asked.chat], ['doing', true, 'Send this message?', '', 'c1'])
+  const parked = toCard(7, changed(FILE, { status: 'paused', note: 'Draft written, not sent' }))!
+  assert.deepEqual([parked.group, parked.note, parked.ask], ['paused', 'Draft written, not sent', ''])
+  // Closed cards, and files that are not cards, are not on the board.
+  assert.equal(toCard(7, changed(FILE, { status: 'dropped' })), null)
+  assert.equal(toCard(7, 'notes to self'), null)
+  assert.equal(toCard(7, ''), null)
+  assert.deepEqual(byPriority([toCard(1, FILE.replace('high', 'low'))!, toCard(2, FILE.replace('priority: high\n', ''))!, card]).map((one) => one.n), [7, 1, 2])
 })
 
-test('builds the answer line and drops malformed picks', () => {
-  const picks = validPicks([
-    { n: 3, label: 'Actionable' },
-    { n: 5, label: 'Reject; #9 Actionable' },
-    { n: 0, label: 'Reject' },
-    { n: 8, label: '' },
-    'junk'
-  ])
-  assert.equal(answerText(picks), 'Cards: #3 Actionable')
-  assert.deepEqual(validPicks('nope'), [])
-  // The bot may remember an older skill: the run names the file to read again and what Resume means.
-  const prompt = sendPrompt([{ n: 5, label: 'Resume' }])
-  assert.ok(prompt.startsWith('Cards: #5 Resume\n') && prompt.includes('skills/cards/SKILL.md') && prompt.includes('Resume = take'))
+test('changes a card file without touching the rest of it', () => {
+  const at = new Date('2026-12-03T12:00:00.500Z')
+  const next = changed(FILE, { status: 'doing', picked: 'Agent reviews it', gist: '' }, 'Picked in the\nCards panel', at)
+  assert.ok(next.startsWith('---\ncategory: Actionable\n'))
+  assert.ok(next.includes('\nstatus: doing\npicked: Agent reviews it\nupdated: 2026-12-03T12:00:00Z\n---\n**From:** Jira\n---\nafter a rule\n- 2026-12-03T12:00:00Z Picked in the Cards panel\n'))
+  assert.ok(!next.includes('gist:') && next.includes('action: Reply in the thread'))
+  assert.throws(() => changed('no front matter', { status: 'new' }))
+  // The bot may remember older rules: the run names the file to read, and the card.
+  const prompt = actPrompt(7, 'Reply "now"')
+  assert.ok(prompt.startsWith(`Card #7: your owner picked "Reply 'now'" in the Cards panel.`) && prompt.includes('skills/cards/SKILL.md') && prompt.includes('bin/card show 7'))
+  assert.ok(actPrompt(7, 'Resume').startsWith('Card #7: your owner pressed Resume on it'))
 })

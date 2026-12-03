@@ -1,15 +1,15 @@
 // The plugin's worker: the only part that can reach Orca's CLI and the bot's home folder.
-// It reads the bot's live cards, hands the owner's picks to the bot, and sets the bot up
-// (skill, poll script, the two automations) from the plugin's settings.
+// It reads and changes the card files there, starts the bot when its owner picks an action, and
+// sets the bot up (skill, card store, poll script, the two automations) from the plugin's settings.
 import { execFile } from 'node:child_process'
-import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { sendPrompt, simplify, validPicks } from './cards'
-import type { AutomationState, SetupStatus } from './protocol'
-import { ALLOW_SCRIPT, MAIL_NAME, POLL_NAME, POLL_SCRIPT, mailEvents, mailPrompt, pollPrompt, readSettings, withAllowHook, type Settings } from './setup'
+import { actPrompt, changed, RESUME, toCard, type Card } from './cards'
+import type { AutomationState, Board, SetupStatus } from './protocol'
+import { ALLOW_SCRIPT, CARD_SCRIPT, MAIL_NAME, POLL_NAME, POLL_SCRIPT, mailEvents, mailPrompt, pollPrompt, readSettings, withAllowHook, type Settings } from './setup'
 
 const ORCA = process.env.ORCA_CLI_COMMAND || 'orca'
 const run = promisify(execFile)
@@ -37,6 +37,31 @@ const exists = (path: string) => access(path).then(() => true, () => false)
 // ponytail: Orca keeps a bot's home here; read it from Orca instead if `orca bot list` starts printing it.
 const homeOf = (bot: string) => join(homedir(), '.orca', 'bots', bot)
 const botFile = (name: string) => readFile(new URL(`../bot/${name}`, import.meta.url), 'utf8')
+/** What Setup installs in the bot's home: where it goes there, and its file in bot/. */
+const BOT_FILES: [to: string, from: string][] = [
+  ['skills/cards/SKILL.md', 'SKILL.md'],
+  [`bin/${CARD_SCRIPT}`, CARD_SCRIPT],
+  [`bin/${ALLOW_SCRIPT}`, ALLOW_SCRIPT],
+  [`bin/${POLL_SCRIPT}`, POLL_SCRIPT]
+]
+
+/** The bot's card files (bot/card makes them): cards/<n>.md in its home. */
+const cardPath = (bot: string, n: number) => join(homeOf(bot), 'cards', `${n}.md`)
+
+async function readCards(bot: string): Promise<Card[]> {
+  const dir = join(homeOf(bot), 'cards')
+  const numbers = (await readdir(dir).catch(() => [] as string[])).filter((name) => /^\d+\.md$/.test(name)).map((name) => parseInt(name, 10))
+  const cards = await Promise.all(numbers.sort((a, b) => a - b).map(async (n) => toCard(n, await readFile(cardPath(bot, n), 'utf8').catch(() => ''))))
+  return cards.filter((card): card is Card => card !== null)
+}
+
+/** Sets front matter keys of a card file and adds a line to its log. */
+// ponytail: read, then write: a change the bot makes to the same card in that instant is lost. Lock the file if that ever shows.
+async function changeCard(bot: string, n: number, fields: Record<string, string>, log = ''): Promise<void> {
+  const path = cardPath(bot, n)
+  await writeFile(`${path}.tmp`, changed(await readFile(path, 'utf8'), fields, log))
+  await rename(`${path}.tmp`, path)
+}
 
 type Automation = { id: string; name: string; enabled: boolean; bot?: { botId: string } }
 
@@ -45,20 +70,23 @@ type Automation = { id: string; name: string; enabled: boolean; bot?: { botId: s
  * agent terminal as sender, which a plugin has not.) Left to Orca's scheduler, which looks once a
  * minute, the run started about a minute after the press. So the automation is made disabled (the
  * scheduler never runs it a second time), run by hand at once, and removed when Orca has handed
- * the run to the chat.
+ * the run to the chat. Answers with the id of the chat the run is in ('' when Orca had not handed
+ * it over yet).
  */
-export async function tellBot(bot: string, name: string, prompt: string, runsIn = 'chat'): Promise<void> {
+export async function tellBot(bot: string, name: string, prompt: string, runsIn: string): Promise<string> {
   // Never reached: the automation is disabled. --once needs a time.
   const by = new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d+Z$/, '+00:00')
   const made = await orcaJson(['automations', 'create', '--bot', bot, '--once', '--by', by, '--disabled', '--runs-in', runsIn, '--name', name, '--prompt', prompt])
   const id: string = made.automation.id
   let handedOver = false
+  let chat = ''
   try {
     await orcaCli(['automations', 'run', id])
     // Each look is one orca call, about a second.
     for (let looks = 0; looks < 8 && !handedOver; looks++) {
       const [latest] = (await orcaJson(['automations', 'runs', '--id', id])).runs ?? []
       handedOver = Boolean(latest?.dispatchedAt || latest?.launchedAt)
+      chat = latest?.chatSessionId ?? ''
     }
   } catch (error) {
     // Not started: do not leave it behind.
@@ -67,6 +95,7 @@ export async function tellBot(bot: string, name: string, prompt: string, runsIn 
   }
   // ponytail: a run Orca has not handed over in that time keeps its automation, since removing it could drop the run. It is disabled, so it never runs again; remove such leftovers in a later send if they pile up.
   if (handedOver) await orcaCli(['automations', 'remove', id]).catch(() => {})
+  return chat
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -111,11 +140,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const bot = await ownerBot(s.bot)
       const { mail, poll } = await automationsOf(bot)
-      const skill = await readFile(join(homeOf(bot.name), 'skills', 'cards', 'SKILL.md'), 'utf8').catch(() => null)
+      const current = await Promise.all(BOT_FILES.map(async ([to, from]) => (await readFile(join(homeOf(bot.name), to), 'utf8').catch(() => null)) === (await botFile(from))))
+      const skill = await exists(join(homeOf(bot.name), BOT_FILES[0][0]))
       return {
         bot: bot.name,
-        skill: skill !== null,
-        skillOld: skill !== null && (skill !== (await botFile('SKILL.md')) || (await readFile(join(homeOf(bot.name), 'bin', ALLOW_SCRIPT), 'utf8').catch(() => null)) !== (await botFile(ALLOW_SCRIPT))),
+        skill,
+        skillOld: skill && current.includes(false),
         mail: state(mail, mailEvents(s).length > 0),
         poll: state(poll, pollPrompt(s) !== null),
         sources,
@@ -141,15 +171,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const bot = await ownerBot(s.bot)
     const home = homeOf(bot.name)
     if (!(await exists(home))) throw fail('no_bot_home', `The home folder of bot "${bot.name}" was not found at ${home}.`)
-    for (const dir of ['skills/cards', 'bin', 'state']) await mkdir(join(home, dir), { recursive: true })
-    await writeFile(join(home, 'skills', 'cards', 'SKILL.md'), await botFile('SKILL.md'))
+    for (const dir of ['skills/cards', 'bin', 'state', 'cards']) await mkdir(join(home, dir), { recursive: true })
+    for (const [to, from] of BOT_FILES) {
+      await writeFile(join(home, to), await botFile(from))
+      if (to.startsWith('bin/')) await chmod(join(home, to), 0o755)
+    }
     const script = join(home, 'bin', POLL_SCRIPT)
-    await writeFile(script, await botFile(POLL_SCRIPT))
-    await chmod(script, 0o755)
     // The bot's own card commands run without a permission prompt (Claude Code reads this file in the bot's home).
     const allow = join(home, 'bin', ALLOW_SCRIPT)
-    await writeFile(allow, await botFile(ALLOW_SCRIPT))
-    await chmod(allow, 0o755)
     const claudeSettings = join(home, '.claude', 'settings.json')
     let current: unknown
     try {
@@ -170,21 +199,41 @@ export default function activate(orca: OrcaWorkerApi): void {
     ])
   }
 
-  orca.panels.handle('cards.list', async () => {
+  const board = async (bot: Bot): Promise<Board> => ({ bot: bot.name, cards: await readCards(bot.name) })
+  const cardNumber = (n: unknown): number => {
+    if (!Number.isInteger(n) || (n as number) < 1) throw fail('no_card', 'That is not a card')
+    return n as number
+  }
+
+  orca.panels.handle('cards.list', async () => board(await ownerBot((await settings()).settings.bot)))
+
+  orca.panels.handle('cards.mark', async ({ n, status }) => {
     const bot = await ownerBot((await settings()).settings.bot)
-    const items: any[] = (await orcaJson(['bot', 'item', 'list', '--bot', bot.name, '--limit', '100'])).items ?? []
-    // Only cards (titles "Actionable: …" / "Info: …"); the bot's other items stay off the board.
-    const now = Date.now()
-    const open = items.filter((item) => !(item.snoozedUntil > now)) // snoozed in Orca's own list
-    return { bot: bot.name, cards: open.map(simplify).filter((card) => card.category) }
+    const log = { new: 'Brought back in the Cards panel', done: 'Acknowledged in the Cards panel', dropped: 'Cleared in the Cards panel' }[status]
+    if (!log) throw fail('bad_status', 'A card is closed here as done or dropped')
+    await changeCard(bot.name, cardNumber(n), { status }, log)
+    return board(bot)
   })
 
-  orca.panels.handle('cards.send', async ({ picks }) => {
-    const valid = validPicks(picks)
-    if (!valid.length) throw fail('no_picks', 'No answer picked')
+  orca.panels.handle('cards.act', async ({ n, label }) => {
     const bot = await ownerBot((await settings()).settings.bot)
-    await tellBot(bot.name, `Cards panel: ${valid.length} answer${valid.length === 1 ? '' : 's'}`, sendPrompt(valid))
-    return { sent: valid.length }
+    const card = (await readCards(bot.name)).find((one) => one.n === cardNumber(n))
+    const resume = label === RESUME && card?.group === 'paused'
+    // Only what the card itself offers reaches the bot.
+    if (!card || !(resume || (card.group === 'decide' && card.replies.some((reply) => reply.label === label)))) {
+      throw fail('not_offered', 'This card no longer offers that. Refresh and try again.')
+    }
+    const before = resume ? 'paused' : 'new'
+    await changeCard(bot.name, card.n, resume ? { status: 'doing' } : { status: 'doing', picked: label }, resume ? 'Resumed in the Cards panel' : `Picked in the Cards panel: ${label}`)
+    try {
+      // Each card is worked on in a chat of its own; Resume goes back to that chat.
+      const chat = await tellBot(bot.name, `Card ${card.n}: ${card.title}`.slice(0, 80), actPrompt(card.n, label), resume && card.chat ? `chat:${card.chat}` : 'new')
+      if (chat && chat !== card.chat) await changeCard(bot.name, card.n, { chat })
+    } catch (error) {
+      await changeCard(bot.name, card.n, { status: before }, 'The bot could not be started').catch(() => {})
+      throw error
+    }
+    return board(bot)
   })
 
   orca.panels.handle('cards.openChat', async ({ chat }) => {

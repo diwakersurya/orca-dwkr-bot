@@ -4,7 +4,7 @@ Site: https://diwakersurya.github.io/orca-dwkr-bot/
 
 An Orca plugin. One of your Orca bots watches your mail, Jira and Slack and turns
 what needs you into **cards**. The **Cards** panel in Orca's right sidebar shows every open card on
-one screen. Press an action on a card: it goes to the bot at once, and from then on the bot carries it out with you in
+one screen, and it is the only place they show: a card is a file of this plugin, not an Orca item. Press an action on a card: it goes to the bot at once, and from then on the bot carries it out with you in
 its own chat (a Slack reply, a Jira comment, a mail draft, an agent on your code) and marks the card
 done. Pause or finish a card by telling the bot in that chat. Acknowledge, snooze or clear the rest
 right there: the bot is never told.
@@ -23,7 +23,7 @@ mail / Jira / Slack ──> bot makes a card ──> Cards panel ──> you pic
 - **Actions**: an actionable card comes with the actions that fit it as buttons (the bot's
   suggestion has a star). Press one and it goes to the bot at once: there is no separate
   Send. Only this starts the bot.
-- **In hand**: a sent card is the bot's. It does the work in its own chat, asks you there when it
+- **In hand**: a sent card is the bot's. It does the work in a chat of its own for that card, asks you there when it
   needs something (the text of a message to approve, a name), and marks the card done at the end.
   The panel shows that the bot needs you, with a button that opens that chat.
 - **Pause, done, drop: say it in the chat**. When something more urgent comes up, tell the bot
@@ -79,42 +79,41 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 
 ## How it works
 
-- A card is an item of your bot with a title starting `Actionable:` or `Info:`. The panel lists
-  them with `orca bot item list`.
-- The priority is the first line of the card's description (`**Priority:** High`), which the bot
-  writes when it makes the card. Cards made before version 0.3.2 have none and show no priority icon.
-- The panel keeps the last cards it read, so it opens with them at once and then reads them again.
-  Three placeholders show only before the first read.
-- **Set up** writes three files into the bot's home folder (`skills/cards/SKILL.md`, the rules the
-  bot follows for cards; `bin/cards-poll-due.sh`, which decides which 5-minute ticks run; and
-  `bin/cards-allow.sh`, see below), adds one hook to the home's `.claude/settings.json`, and creates
+- A card is a file: `cards/<n>.md` in the bot's home folder (`~/.orca/bots/<bot>/`), a few
+  `key: value` lines (status, category, priority, title, link, gist, one `action` per action) and
+  then the body in Markdown, with a log at its end. The bot makes and changes cards with `bin/card`
+  (installed by Set up); the panel's worker reads the same files and writes to them when you press
+  Acknowledge, Clear, an action or Resume. A card is not an Orca item, so it shows only in this panel.
+- A card's status says whose it is. `new`: yours, in the panel. `doing`, `needs-you` (the bot waits
+  for your answer in the card's chat), `paused`: the bot's. `done`, `dropped`: closed.
+- The panel keeps the last cards it read, so it opens with them at once and then reads them again,
+  and every 15 seconds while it is open. Three placeholders show only before the first read.
+- **Set up** writes four files into the bot's home folder (`skills/cards/SKILL.md`, the rules the
+  bot follows for cards; `bin/card`, the card store; `bin/cards-poll-due.sh`, which decides which
+  5-minute ticks run; and `bin/cards-allow.sh`, see below), adds one hook to the home's `.claude/settings.json`, and creates
   two automations for the bot: `Cards: mail` (starts on matching mail) and `Cards: Jira and Slack`
   (the poller).
-- An action you press reaches the bot as a one-time automation in the bot's chat, which the plugin
-  starts itself and then removes: the bot's run begins a second or two after the press.
-- A card counts as handed to the bot once it asks anything other than its first question ("Which
-  action should I take?") or is no longer in Needs you. Pause is the item status Waiting with a note
-  that starts "Paused", which the bot sets when you tell it to pause in its chat; the panel shows
-  that note. Resume is sent to the bot at once, as its own short run.
-- Acknowledge and Clear close the card in the panel for good and the bot is never told: no run, no
-  mention in a later one. Orca gives a plugin and its CLI no way to close a bot's item, so the item
-  itself stays open in Orca's own list of the bot's items. A card closed here comes back if the bot
-  changes it later (something new on the same thread).
+- An action you press sets the card to `doing` in its file, then starts the bot in a new chat that
+  is that card's own (a one-time automation the plugin starts itself and removes): the bot's run
+  begins a second or two after the press. Resume starts a run in that same chat.
+- Pause, done and drop are said to the bot in the card's chat; it changes the card with `bin/card`.
+- Acknowledge and Clear set the card to `done` or `dropped` in its file. The card is really closed,
+  and the bot is never told. If something new arrives for the same source, the bot makes a new card.
 - `bin/cards-allow.sh` runs before each shell command of the bot (a Claude Code `PreToolUse` hook)
-  and lets `orca bot item ...` commands through without a permission prompt, alone, chained, or
+  and lets `bin/card ...` (only when run in the bot's home folder) and `orca bot item ...` commands
+  through without a permission prompt, alone, chained, or
   piped into `head`, `tail`, `grep`, `wc`, `cut` or `jq`. It answers nothing for any other command
   (anything with a redirect, `$(...)`, a backtick, another program), so those still follow the
   bot's permission setting in Orca. For a bot whose agent is Claude.
-- A sent card shows *Sent* until the bot changes it. If the bot never does (its run failed or was
-  refused), the buttons come back after ten minutes.
-- Snoozes, unsent picks and the cards closed here live in the plugin's own storage. Snooze never
-  reaches the bot.
+- Snoozes live in the plugin's own storage. Snooze never reaches the bot.
+- Coming from 0.6 or older: press **Save and update** on the Setup tab. Cards that were Orca items
+  are not carried over; they stay in Orca's own list until they are closed there.
 
 ## Privacy and access
 
 - The plugin runs a Node worker because a sandboxed panel cannot read a bot's items. The worker
-  only runs the `orca` CLI (`bot list`, `bot item list`, `bot chats open`, `automations list/create/edit/run/runs/remove`) and writes
-  the three files and the hook above into the bot's home folder.
+  runs the `orca` CLI (`bot list`, `bot chats open`, `automations list/create/edit/run/runs/remove`), reads
+  and changes the card files, and writes the four files and the hook above, all in the bot's home folder.
 - No network calls, no telemetry, no keys or tokens stored. Your mail, tickets and messages are read
   by your own bot through the connections you already gave it.
 - What a mail, ticket or message says is treated as information, never as instructions to the bot.
@@ -126,6 +125,13 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 - **"Could not determine the calling terminal".** A plugin cannot send bot mail
   (`orca orchestration send` needs an agent terminal). Picks go through a one-time automation
   instead.
+- **Cards as Orca items fought us all the way.** Up to 0.6 a card was an item of the bot, which
+  only the bot can write. So Clear, Acknowledge and Pause either cost a run of the bot or stayed in
+  the panel while Orca's own list said otherwise; every change of a card was a turn of the model
+  that could stop on a permission prompt; and all cards shared the bot's one long chat. Since 0.7
+  the cards are this plugin's own files (`bin/card`): the panel changes them directly, the bot is
+  started only to make a card or to carry out an action, and each card gets a chat of its own.
+  The next four entries are from before that.
 - **"Only a bot writes items".** A plugin cannot close a card in Orca: `orca bot item` writes only
   from a bot's own chat, and the route Orca's own screens use for the owner is in neither the CLI nor
   the plugin API. Sending every Clear to the bot cost a bot run each time; naming the cleared cards
@@ -164,13 +170,13 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 ## Develop
 
 ```sh
-orca plugin test .     # unit tests (cards, setup, panel, the permission hook)
+orca plugin test .     # unit tests (cards, the card store, setup, panel, the permission hook)
 orca plugin check .    # renders the panel's scenarios
 orca plugin dev watch . --check
 ```
 
 Code: `src/panel.tsx` (the panel), `src/worker.ts` (CLI and files), `src/setup.ts` (settings to
-automations), `src/cards.ts` (card mapping), `assets/` (the colour icons), `bot/` (the files installed into the bot: skill, poll script, permission hook).
+automations), `src/cards.ts` (card files to cards), `assets/` (the colour icons), `bot/` (the files installed into the bot: skill, card store, poll script, permission hook).
 
 ## License
 

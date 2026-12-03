@@ -1,38 +1,42 @@
 // Pure card logic shared by the worker and the panel: no Node, no Orca imports.
+// A card is one file of the bot's card store (bot/card writes them): front matter, one
+// "key: value" per line, then the body in Markdown.
 
 export type Reply = { label: string; detail?: string; recommended?: boolean }
 /**
  * decide: an actionable card waiting for its action. info: a note to acknowledge.
- * doing: handed to the bot, which works on it in its own chat. paused: handed over, and put aside for now.
+ * doing: handed to the bot, which works on it in the card's own chat. paused: handed over, and put aside for now.
  */
 export type Group = 'decide' | 'info' | 'doing' | 'paused'
 export type Priority = 'high' | 'medium' | 'low'
+/** new: waits for its owner in the panel. doing, needs-you, paused: handed to the bot. done, dropped: closed. */
+export type Status = 'new' | 'doing' | 'needs-you' | 'paused' | 'done' | 'dropped'
 export type Card = {
+  /** The card's number: its file is cards/<n>.md. */
   n: number
-  version: number
   title: string
-  category: string
-  /** From the description's `**Priority:** High` line, which the bot writes; '' when it has none. */
+  category: 'Actionable' | 'Info'
   priority: Priority | ''
   group: Group
-  /** The bot waits for its owner on this card (in Orca: Needs you). */
+  /** The bot waits for its owner's answer, in the card's chat. */
   needsYou: boolean
-  /** Id of the bot chat the card belongs to, for opening it; '' when unknown. */
+  /** Id of the bot chat the card is worked on in, for opening it; '' before an action is picked. */
   chat: string
   source: string
   link: string
   gist: string
+  /** What the bot asks, while it waits for its owner. */
   ask: string
-  /** Why the card waits, in the bot's words; on a paused card, where the work stands. */
+  /** On a paused card: where the work stands, in the bot's words. */
   note: string
+  /** The actions the bot offers; the first is the one it suggests. */
   replies: Reply[]
   description: string
 }
-export type Pick = { n: number; label: string }
 
-/** How the question a new card asks starts (the second: cards made before 0.4.0). Any later question is the bot's own, answered in its chat. */
-const FIRST_QUESTIONS = ['Which action', 'Accept this card']
-const PRIORITY_LINE = /^(?:\*\*)?Priority:?(?:\*\*)?:?\s*(high|medium|low)\b/im
+/** The panel's own label for waking a paused card. Any other label sent to the bot is one of the card's actions. */
+export const RESUME = 'Resume'
+const GROUPS: Partial<Record<Status, Group>> = { new: 'decide', doing: 'doing', 'needs-you': 'doing', paused: 'paused' }
 const RANK = { high: 0, medium: 1, low: 2, '': 3 }
 const SOURCES: [host: string, name: string][] = [
   ['mail.google.com', 'Mail'],
@@ -40,68 +44,74 @@ const SOURCES: [host: string, name: string][] = [
   ['slack.com', 'Slack']
 ]
 
-/** One item of `orca bot item list --json` -> the fields the board shows. */
-export function simplify(item: any): Card {
-  const fullTitle: string = item.title ?? ''
-  const cut = fullTitle.indexOf(': ')
-  const prefix = cut < 0 ? '' : fullTitle.slice(0, cut)
-  const category = prefix === 'Actionable' || prefix === 'Info' ? prefix : ''
-  const decision = item.question?.decisions?.[0] ?? {}
-  const ask: string = decision.question ?? ''
-  const needsYou = item.status === 'needs_you'
-  // The bot parks a card as Waiting with a note that starts "Paused" (bot/SKILL.md).
-  const paused = item.status === 'waiting' && /^paused/i.test(item.wait?.text ?? '')
-  const link: string = (item.links ?? []).find((l: any) => l.kind === 'url')?.ref ?? ''
+/** A card file's lines, and the line that ends its front matter. */
+function parts(text: string): { lines: string[]; end: number } {
+  const lines = text.split('\n')
+  const end = lines.indexOf('---', 1)
+  if (lines[0] !== '---' || end < 0) throw new Error('Not a card file')
+  return { lines, end }
+}
+
+/** One card file -> the fields the board shows. null: a closed card, or not a card file. */
+export function toCard(n: number, text: string): Card | null {
+  let file: { lines: string[]; end: number }
+  try {
+    file = parts(text)
+  } catch {
+    return null
+  }
+  const all = (key: string) => file.lines.slice(1, file.end).filter((line) => line.startsWith(key + ': ')).map((line) => line.slice(key.length + 2).trim())
+  const one = (key: string) => all(key)[0] ?? ''
+  const status = one('status') as Status
+  const category = one('category')
+  const group = GROUPS[status]
+  if (!group || (category !== 'Actionable' && category !== 'Info')) return null
+  const priority = one('priority')
+  const link = one('link')
   return {
-    n: item.number,
-    version: item.version ?? 0,
-    title: category ? fullTitle.slice(cut + 2) : fullTitle,
+    n,
+    title: one('title'),
     category,
-    priority: (PRIORITY_LINE.exec(item.description ?? '')?.[1].toLowerCase() ?? '') as Priority | '',
-    group: category === 'Info' ? 'info' : paused ? 'paused' : needsYou && FIRST_QUESTIONS.some((start) => ask.startsWith(start)) ? 'decide' : 'doing',
-    needsYou,
-    chat: item.chat?.id ?? '',
+    priority: priority === 'high' || priority === 'medium' || priority === 'low' ? priority : '',
+    group: group === 'decide' && category === 'Info' ? 'info' : group,
+    needsYou: status === 'needs-you',
+    chat: one('chat'),
     source: SOURCES.find(([host]) => link.includes(host))?.[1] ?? (link ? 'Link' : ''),
     link,
-    gist: item.question?.gist ?? '',
-    ask,
-    note: item.wait?.text ?? '',
-    replies: decision.replies ?? [],
-    description: item.description ?? ''
+    gist: one('gist'),
+    ask: status === 'needs-you' ? one('ask') : '',
+    note: status === 'paused' ? one('note') : '',
+    replies: all('action').map((line, i) => {
+      const cut = line.indexOf(' | ')
+      return cut < 0 ? { label: line, recommended: i === 0 } : { label: line.slice(0, cut).trim(), detail: line.slice(cut + 3).trim(), recommended: i === 0 }
+    }),
+    description: file.lines.slice(file.end + 1).join('\n').trim()
   }
 }
 
-/** Highest priority first; cards of one priority keep the order they came in (newest change first). */
+/** The card file with these front matter keys set ('' removes one), and a line added to its log. */
+export function changed(text: string, fields: Record<string, string>, log = '', at = new Date()): string {
+  const { lines, end } = parts(text)
+  const stamp = at.toISOString().replace(/\.\d+Z$/, 'Z')
+  const next: Record<string, string> = { ...fields, updated: stamp }
+  const keys = Object.keys(next)
+  const oneLine = (value: string) => value.replace(/[\r\n]+/g, ' ')
+  const kept = lines.slice(1, end).filter((line) => !keys.some((key) => line.startsWith(key + ': ')))
+  const set = keys.filter((key) => next[key] !== '').map((key) => `${key}: ${oneLine(next[key])}`)
+  const file = ['---', ...kept, ...set, ...lines.slice(end)].join('\n')
+  return log ? `${file.replace(/\n*$/, '')}\n- ${stamp} ${oneLine(log)}\n` : file
+}
+
+/** Highest priority first; cards of one priority keep the order they came in (by number). */
 export const byPriority = (cards: Card[]): Card[] => [...cards].sort((a, b) => RANK[a.priority] - RANK[b.priority])
 
-/** The line the bot's cards skill applies: `Cards: #3 Reply in the thread; #9 Resume`. */
-export function answerText(picks: Pick[]): string {
-  return 'Cards: ' + picks.map((p) => `#${p.n} ${p.label}`).join('; ')
-}
-
 /**
- * What the bot is told for one press in the panel. The bot's chat is long-lived, so it may only
- * remember an older copy of its skill: the run has it read the file again. Clear and Acknowledge
- * never get here: the panel closes those cards itself.
+ * What the bot is told when its owner presses an action, or Resume, on a card. The run reads the
+ * skill file itself: the rules may be newer than what an older chat remembers.
  */
-export function sendPrompt(picks: Pick[]): string {
-  return `${answerText(picks)}
+export function actPrompt(n: number, label: string): string {
+  const what = label === RESUME ? 'pressed Resume on it' : `picked "${label.replace(/"/g, "'")}"`
+  return `Card #${n}: your owner ${what} in the Cards panel.
 
-Your owner pressed these in the Cards panel. First read skills/cards/SKILL.md in your home folder again, even if you read it before: it may have changed. Then apply each one as its "The Cards panel" section says.
-Resume = take a paused card up again. Any other label is the action picked on that card.
-End with one line saying what you applied.`
-}
-
-/** Picks arrive from the panel: keep only well-formed ones, so nothing odd reaches the mail. */
-export function validPicks(input: unknown): Pick[] {
-  if (!Array.isArray(input)) return []
-  return input.filter(
-    (p): p is Pick =>
-      Number.isInteger(p?.n) &&
-      p.n > 0 &&
-      typeof p.label === 'string' &&
-      p.label.length > 0 &&
-      p.label.length <= 200 &&
-      !/[;\n\r]/.test(p.label)
-  )
+First read skills/cards/SKILL.md in your home folder, even if you read it before: it may have changed. Then read the card with \`bin/card show ${n}\` and carry on as "When your owner picks an action" says. This chat is the card's own: your owner answers you here, and tells you here to pause, finish or drop the card.`
 }
