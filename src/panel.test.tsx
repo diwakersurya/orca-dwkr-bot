@@ -1,4 +1,5 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
+import { existsSync } from 'node:fs'
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import { SAMPLE, STATUS } from './sample'
@@ -21,6 +22,10 @@ test('picks, snoozes and clears cards, and sends the bot one message', async () 
   assert.ok(view.find({ text: 'To triage (1)' }))
   assert.ok(view.find({ text: 'In hand (1)' }))
   assert.equal(view.find({ text: 'Reject' }), null)
+  // A wrong icon path only shows a placeholder, so check each one is a file.
+  const icons = view.findAll({ type: 'Image' }).map((image) => String(image.props.src))
+  assert.equal(icons.length, 5)
+  for (const src of icons) assert.ok(existsSync(new URL(`../${src}`, import.meta.url)), src)
 
   // Snooze hides the card here and tells the bot nothing.
   await view.select({ label: 'Snooze card 7' }, '3600000')

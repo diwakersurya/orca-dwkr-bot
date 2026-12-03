@@ -26,7 +26,7 @@ the bot puts the text on the card and asks first.
 
 ## Before you install
 
-- Orca 1.4.246 or newer, with one bot created (any name).
+- Orca 1.4.248 or newer, with one bot created (any name).
 - For mail: Gmail connected to that bot in Orca.
 - For Jira: Atlassian tools available to the bot's agent (an MCP connector).
 - For Slack: Slack tools available to the bot's agent (an MCP connector).
@@ -94,6 +94,13 @@ The same values are under Orca **Settings → Plugins → dwkr bot**.
 - **`cannot import "./panel.sample"`.** Orca's loader reads a dot in a file name as its extension:
   name files `sample.ts`, not `panel.sample.ts`.
 - **A test never ends.** A timer in the panel keeps Node alive: call `unref()` on it.
+- **Icons stay one colour.** Orca's built-in icons are single-colour glyphs, and on a button only
+  `tone="danger"` colours one. The colour icons are the plugin's own PNG files shown with `Image`.
+- **`Image: ignored invalid src`.** `Image` takes `.png`, `.jpg` and `.webp` files of the plugin, not
+  `.svg`. Each icon is drawn as an SVG and converted:
+  `sips -s format png -z 96 96 assets/mail.svg --out assets/mail.png`.
+- **An icon is 40px wide.** That is `Image`'s smallest size. For a 24px icon, put
+  `<Image size="full">` inside a `<Box width={24} height={24}>`.
 
 ## Develop
 
@@ -104,7 +111,7 @@ orca plugin dev watch . --check
 ```
 
 Code: `src/panel.tsx` (the panel), `src/worker.ts` (CLI and files), `src/setup.ts` (settings to
-automations), `src/cards.ts` (card mapping), `bot/` (the files installed into the bot).
+automations), `src/cards.ts` (card mapping), `assets/` (the colour icons), `bot/` (the files installed into the bot).
 
 ## License
 

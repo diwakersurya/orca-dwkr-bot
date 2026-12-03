@@ -2,6 +2,7 @@
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
   Card as CardBox,
@@ -9,6 +10,7 @@ import {
   EmptyState,
   Heading,
   IconButton,
+  Image,
   Input,
   KeyValue,
   Link,
@@ -36,6 +38,14 @@ const SECTIONS: [Group, string][] = [
   ['decide', 'Waiting on your choice'],
   ['doing', 'In hand']
 ]
+/** Colour icons are the plugin's own files (assets/*.png, drawn as the .svg beside each): Orca's built-in icons are one-colour glyphs. */
+// ponytail: Image's smallest size is 40px, so a fixed Box sets the icon size.
+const icon = (name: string) => (
+  <Box width={24} height={24} shrink={false}>
+    <Image src={`assets/${name}.png`} alt="" size="full" />
+  </Box>
+)
+const SOURCE_ICONS = ['mail', 'jira', 'slack', 'link']
 const SNOOZES = [
   { value: '300000', label: '5 minutes' },
   { value: '3600000', label: '1 hour' },
@@ -204,8 +214,9 @@ function cardView(card: Card) {
     <CardBox key={`card-${card.n}`} title={`#${card.n} ${card.title}`} description={card.gist}>
       <Stack gap="sm">
         <Row gap="xs" wrap align="center">
-          {card.category ? <Badge tone={card.category === 'Actionable' ? 'accent' : 'neutral'}>{card.category}</Badge> : null}
+          {SOURCE_ICONS.includes(card.source.toLowerCase()) ? icon(card.source.toLowerCase()) : null}
           {card.source ? <Badge>{card.source}</Badge> : null}
+          {card.category ? <Badge tone={card.category === 'Actionable' ? 'warning' : 'neutral'}>{card.category}</Badge> : null}
           {card.link ? <Link href={card.link}>Open source</Link> : null}
         </Row>
         {card.description ? (
@@ -296,7 +307,10 @@ function boardView() {
         const inGroup = board.filter((card) => card.group === group)
         return inGroup.length ? (
           <Stack key={`section-${group}`} gap="sm">
-            <Heading level={2}>{`${title} (${inGroup.length})`}</Heading>
+            <Row gap="xs" align="center">
+              {icon(group)}
+              <Heading level={2}>{`${title} (${inGroup.length})`}</Heading>
+            </Row>
             {inGroup.map(cardView)}
           </Stack>
         ) : null
@@ -354,8 +368,8 @@ function setupView() {
       <KeyValue
         label="Now"
         items={[
-          { label: 'Bot', value: s.bot || 'none' },
-          { label: 'Card skill in the bot', value: s.skill ? 'installed' : 'not installed' }
+          { label: 'Bot', value: s.bot || 'none', tone: s.bot ? 'success' : 'danger' },
+          { label: 'Card skill in the bot', value: s.skill ? 'installed' : 'not installed', tone: s.skill ? 'success' : 'warning' }
         ]}
       />
       {toggle('mail', 'Mail to cards')}
