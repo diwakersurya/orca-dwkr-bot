@@ -4,11 +4,13 @@
 # plugin's panel reads and changes the same files.
 #
 #   bin/card add --category Actionable|Info --priority high|medium|low --title "..." [--link URL]
-#                [--gist "one line"] [--body "markdown"] [--action "label | where its result goes"]...
+#                [--gist "one line"] [--body "markdown"] [--repo PROJECT]
+#                [--action "label | where its result goes"]...
+#   bin/card repos               the owner's Orca projects: name and folder
 #   bin/card find URL            open cards made for that source
 #   bin/card list [--all]        open cards (or all): number, status, category, title
 #   bin/card show N
-#   bin/card set N [--status new|doing|needs-you|paused] [--ask "..."] [--note "..."] [--chat ID]
+#   bin/card set N [--status new|doing|needs-you|paused] [--ask "..."] [--note "..."] [--repo PROJECT]
 #                  [--title "..."] [--gist "..."] [--priority ...] [--category ...] [--action "..."]...
 #   bin/card log N "what happened"
 #   bin/card done N ["the result"]
@@ -62,7 +64,7 @@ command=${1:-}
 [ $# -eq 0 ] || shift
 case "$command" in
   add)
-    category='' priority='' title='' link='' gist='' body='' actions=''
+    category='' priority='' title='' link='' gist='' body='' repo='' actions=''
     while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || die "$1 needs a value"
       case "$1" in
@@ -72,6 +74,7 @@ case "$command" in
         --link) link=$(one "$2") ;;
         --gist) gist=$(one "$2") ;;
         --body) body=$2 ;;
+        --repo) repo=$(one "$2") ;;
         --action) actions="$actions$(one "$2")
 " ;;
         *) die "unknown option $1" ;;
@@ -89,6 +92,7 @@ case "$command" in
       printf -- '---\nstatus: new\ncategory: %s\npriority: %s\ntitle: %s\n' "$category" "$priority" "$title"
       [ -z "$link" ] || printf 'link: %s\n' "$link"
       [ -z "$gist" ] || printf 'gist: %s\n' "$gist"
+      [ -z "$repo" ] || printf 'repo: %s\n' "$repo"
       printf '%s' "$actions" | while IFS= read -r action; do
         [ -z "$action" ] || printf 'action: %s\n' "$action"
       done
@@ -121,7 +125,7 @@ case "$command" in
           ;;
         --priority) priority "$2"; put "$f" priority "$2" ;;
         --category) category "$2"; put "$f" category "$2" ;;
-        --ask | --note | --chat | --title | --gist) put "$f" "${1#--}" "$(one "$2")" ;;
+        --ask | --note | --repo | --title | --gist) put "$f" "${1#--}" "$(one "$2")" ;;
         --action) newActions=1; actions="$actions$(one "$2")
 " ;;
         *) die "unknown option $1" ;;
@@ -148,7 +152,11 @@ case "$command" in
     fi
     touch_card "$f"
     ;;
+  repos)
+    # Orca prints one project per line: id, name, folder.
+    "${ORCA_CLI_COMMAND:-orca}" repo list | awk -F '  +' '{ print $2 "  " $3 }'
+    ;;
   *)
-    die "use add, find, list, show, set, log, done or drop (see the top of $0)"
+    die "use add, repos, find, list, show, set, log, done or drop (see the top of $0)"
     ;;
 esac

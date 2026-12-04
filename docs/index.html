@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>orca-dwkr-bot: Cards for Orca</title>
-<meta name="description" content="An Orca plugin: a bot turns your mail, Jira tickets and Slack mentions into cards, and one panel lets you pick an action for the bot, or acknowledge, snooze or clear them.">
+<meta name="description" content="An Orca plugin: a bot turns your mail, Jira tickets and Slack mentions into cards, and one panel lets you pick an action, which opens a terminal with an agent in the right project, or acknowledge, snooze or clear them.">
 <style>
   :root { --bg:#f5f5f4; --surface:#fff; --text:#1c1917; --muted:#57534e; --line:#e7e5e4; --accent:#c2410c; --accent-text:#fff; --chip:#f0efed; }
   @media (prefers-color-scheme: dark) {
@@ -45,7 +45,7 @@
 <main>
   <h1>orca-dwkr-bot</h1>
   <p class="lead"><b>Cards for Orca.</b></p>
-  <p class="lead">An Orca plugin. One of your bots watches your mail, Jira and Slack and turns what needs you into cards. One panel shows them all, and only that panel: pick an action and the bot does it in a chat of its own for that card; acknowledge, snooze or clear the rest right there.</p>
+  <p class="lead">An Orca plugin. One of your bots watches your mail, Jira and Slack and turns what needs you into cards. One panel shows them all, and only that panel: pick an action and a terminal with the bot's agent opens for it, in the project the card is about; acknowledge, snooze or clear the rest right there.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/diwakersurya/orca-dwkr-bot#install">Install</a>
     <a class="btn" href="https://github.com/diwakersurya/orca-dwkr-bot">Source on GitHub</a>
@@ -54,16 +54,16 @@
   <div class="mock" role="img" aria-label="A sample card as the panel shows it">
     <h3>#12 Review the pull request before Friday</h3>
     <p>A teammate asked for your review in a direct message; no reply from you yet.</p>
-    <div class="chips"><span class="chip on">Actionable</span><span class="chip">Slack</span></div>
+    <div class="chips"><span class="chip on">Actionable</span><span class="chip">Slack</span><span class="chip">web-app</span></div>
     <div class="acts"><span>★ Agent reviews the pull request</span><span>Reply in the thread</span><span class="gap"></span><span class="quiet">Snooze</span><span class="quiet">✕ Clear</span></div>
   </div>
 
   <h2>How it works</h2>
   <ol class="flow">
     <li><b>Something reaches you</b><span>A mail, a Jira ticket, a Slack mention or DM.</span></li>
-    <li><b>The bot makes a card</b><span>Gist, priority, and the actions that fit it. A note with nothing to do is marked Info.</span></li>
-    <li><b>You pick in the panel</b><span>An action to send to the bot. Or acknowledge, snooze or clear: those are done in the panel, and the bot is never told.</span></li>
-    <li><b>The bot acts</b><span>In its own chat: Slack reply, Jira comment, mail draft or an agent on your code, with your yes before anything goes out. Then it marks the card done. Tell it "pause this" in the chat when something more urgent comes up, and resume the card from the panel later.</span></li>
+    <li><b>The bot makes a card</b><span>Gist, priority, the project it is about when it can tell, and the actions that fit it. A note with nothing to do is marked Info.</span></li>
+    <li><b>You pick in the panel</b><span>An action, and the project if the bot's guess is wrong. Or acknowledge, snooze or clear: those are done in the panel, and no agent is started.</span></li>
+    <li><b>A terminal opens</b><span>With the bot's agent, in that project: Slack reply, Jira comment, mail draft or work on your code, with your yes before anything goes out. Then it marks the card done. Tell it "pause this" there when something more urgent comes up, and resume the card from the panel later.</span></li>
   </ol>
 
   <h2>Install</h2>
@@ -72,7 +72,8 @@
 
   <h2>Good to know</h2>
   <ul class="plain">
-    <li>Nothing goes out under your name without a yes: the bot puts the text on the card and asks first.</li>
+    <li>Nothing goes out under your name without a yes: the agent shows the text in the terminal and asks first.</li>
+    <li>You set how often Jira and Slack are checked, in work hours and outside them. Mail becomes a card when it arrives.</li>
     <li>No network calls, no telemetry, no keys stored. Your own bot reads your sources with the connections you gave it.</li>
     <li>Every source is optional. Needs Orca 1.4.248 or newer and one bot.</li>
   </ul>

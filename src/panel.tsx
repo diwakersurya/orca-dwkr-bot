@@ -30,6 +30,7 @@ import {
 } from 'orca'
 import { byPriority, RESUME, type Card, type Group, type Priority } from './cards'
 import type { Board, SetupStatus } from './protocol'
+import { POLL_MINUTES } from './setup'
 
 const SECTIONS: [Group, string][] = [
   ['decide', 'Pick an action'],
@@ -63,6 +64,8 @@ const REFRESH_MS = 15_000
  */
 const cards = atom<Card[] | null>('cards', null, { persist: 'plugin' })
 const botName = atom('botName', '', { persist: 'plugin' })
+/** Orca's projects by name: where a card's terminal can open. */
+const repos = atom<string[]>('repos', [], { persist: 'plugin' })
 const status = atom<SetupStatus | null>(null)
 const tab = atom('board')
 /** The Setup form: the plugin's settings as text, null until read. */
@@ -70,8 +73,8 @@ const draft = atom<Record<string, string> | null>(null)
 const failure = atom('')
 const notice = atom('')
 const busy = atom(false)
-/** Card number -> the part of the card that is open: its details or its snooze choices. */
-const opened = atom<Record<string, 'details' | 'snooze'>>({})
+/** Card number -> the part of the card that is open: its details, its snooze choices or its project choices. */
+const opened = atom<Record<string, 'details' | 'snooze' | 'repo'>>({})
 /** Card number -> time (ms) until which the card is hidden here. The panel's own; the bot is not told. */
 const snoozed = atom<Record<string, number>>('snoozed', {}, { persist: 'plugin' })
 /** The cards just closed here, while their Undo is on screen. */
@@ -98,6 +101,7 @@ async function board(request: () => Promise<Board>, done: string, fallback: stri
     const answer = await request()
     set(cards, answer.cards)
     set(botName, answer.bot)
+    set(repos, answer.repos ?? [])
     set(failure, '')
     if (done) set(notice, done)
     return true
@@ -126,7 +130,7 @@ async function runSetup(request: () => Promise<SetupStatus>, done: string): Prom
 
 const without = (n: number) => ({ [n]: _gone, ...rest }: Record<string, any>) => rest
 
-function toggle(card: Card, part: 'details' | 'snooze'): void {
+function toggle(card: Card, part: 'details' | 'snooze' | 'repo'): void {
   update(opened, (current) => (current[card.n] === part ? without(card.n)(current) : { ...current, [card.n]: part }))
 }
 
@@ -153,25 +157,27 @@ async function undoClose(): Promise<void> {
   for (const n of back) await board(() => plugin.request('cards.mark', { n, status: 'new' }), '', 'Could not bring the card back')
 }
 
+/** Where a card's terminal opens. */
+const place = (card: Card) => card.repo || `${bot()}'s folder`
+
 /**
- * A press on an action, or on Resume: the card is the bot's from that moment, and a run of the bot
- * starts in the card's own chat. There is no separate Send.
+ * A press on an action, or on Resume: the card is in hand from that moment, and a terminal with
+ * the agent opens for it (Resume goes back to the card's terminal). There is no separate Send.
  */
 const act = (card: Card, label: string) =>
   board(
-    // Starting the bot is three or four orca calls of about a second each.
+    // Opening the terminal is a few orca calls of about a second each.
     () => plugin.request('cards.act', { n: card.n, label }, { timeoutMs: 60_000 }),
-    label === RESUME ? `Told ${bot()} to pick #${card.n} up again.` : `Sent #${card.n} to ${bot()}: ${label}. It carries on in the card's own chat.`,
-    'Could not start the bot'
+    label === RESUME ? `#${card.n} carries on in its terminal.` : `Opened a terminal for #${card.n} in ${place(card)}: ${label}.`,
+    'Could not open the terminal'
   )
 
-async function openChat(card: Card): Promise<void> {
-  try {
-    await plugin.request('cards.openChat', { chat: card.chat })
-    set(failure, '')
-  } catch (error) {
-    set(failure, message(error, 'Could not open the chat'))
-  }
+/** Shows the terminal a card in hand is worked on in. */
+const openTerminal = (card: Card) => board(() => plugin.request('cards.open', { n: card.n }, { timeoutMs: 60_000 }), '', 'Could not open the terminal')
+
+async function setRepo(card: Card, repo: string): Promise<void> {
+  update(opened, without(card.n))
+  await board(() => plugin.request('cards.setRepo', { n: card.n, repo }), '', 'Could not set the project')
 }
 
 export function setup(ctx: PanelContext): void {
@@ -181,7 +187,7 @@ export function setup(ctx: PanelContext): void {
     // First run: land on Setup instead of an empty board.
     if (!answer.skill) set(tab, 'setup')
   }, () => {})
-  void settings.get().then((values) => set(draft, { workStart: '9', workEnd: '19', ...Object.fromEntries(Object.entries(values).map(([key, value]) => [key, String(value ?? '')])) }), () => set(draft, { workStart: '9', workEnd: '19' }))
+  void settings.get().then((values) => set(draft, { ...DEFAULTS, ...Object.fromEntries(Object.entries(values).map(([key, value]) => [key, String(value ?? '')])) }), () => set(draft, { ...DEFAULTS }))
   // Nothing tells the panel that a card file changed, so the open panel re-reads them: new cards
   // and what the bot did show up, and snoozed ones come back, without a press.
   const timer = setInterval(() => read(ctx.visible) && !read(busy) && void load(true), REFRESH_MS)
@@ -190,7 +196,7 @@ export function setup(ctx: PanelContext): void {
 }
 
 /** A small icon-only control of a card; `key` is also its test id. */
-const action = (key: string, glyph: 'expand' | 'collapse' | 'open-external' | 'bell' | 'close' | 'bot', label: string, onPress: () => unknown) => (
+const action = (key: string, glyph: 'expand' | 'collapse' | 'open-external' | 'bell' | 'close' | 'terminal', label: string, onPress: () => unknown) => (
   <IconButton key={key} icon={glyph} label={label} size="xs" variant="ghost" onPress={onPress} />
 )
 
@@ -198,9 +204,9 @@ function cardView(card: Card) {
   const part = read(opened)[card.n]
   const source = card.source.toLowerCase()
   const group = card.group
-  /** Handed to the bot: the rest (answers, pause, done) is said in its chat. Here: the way there, and Resume. */
+  /** In hand: the rest (answers, pause, done) is said to the agent in the card's terminal. Here: the way there, and Resume. */
   const handed = group === 'doing' || group === 'paused'
-  const waits = card.needsYou
+  const waits = group === 'doing' && card.needsYou
   return (
     <Box key={`card-${card.n}`} border radius="md" background="card" padding="sm" gap="xs">
       <Row gap="xs" align="center">
@@ -211,9 +217,9 @@ function cardView(card: Card) {
         </Box>
         {card.description ? action(`details-${card.n}`, part === 'details' ? 'collapse' : 'expand', 'Details', () => toggle(card, 'details')) : null}
         {card.link ? action(`open-${card.n}`, 'open-external', `Open in ${card.source}`, () => shell.openExternal(card.link)) : null}
-        {handed && card.chat && !waits ? action(`chat-${card.n}`, 'bot', `Open ${bot()}'s chat: tell it there to pause, finish or drop this card`, () => openChat(card)) : null}
+        {group === 'doing' && !waits ? action(`term-${card.n}`, 'terminal', 'Open its terminal: tell the agent there to pause, finish or drop this card', () => openTerminal(card)) : null}
         {handed ? null : action(`snooze-${card.n}`, 'bell', 'Snooze', () => toggle(card, 'snooze'))}
-        {group === 'decide' ? action(`clear-${card.n}`, 'close', 'Clear: close this card. Nothing is sent to the bot.', () => close(card, 'dropped')) : null}
+        {group === 'decide' ? action(`clear-${card.n}`, 'close', 'Clear: close this card. No agent is started.', () => close(card, 'dropped')) : null}
       </Row>
       {card.gist ? <Text size="xs" muted>{card.gist}</Text> : null}
       {part === 'details' ? <Markdown content={card.description} /> : null}
@@ -227,26 +233,44 @@ function cardView(card: Card) {
           ]}
         </Row>
       ) : null}
+      {part === 'repo' ? (
+        <Row gap="xs" wrap align="center">
+          {[
+            <Text key="in" size="xs" muted>Open the terminal in</Text>,
+            ...read(repos).map((repo) => (
+              <Button key={`repo-${card.n}-${repo}`} size="xs" variant="outline" disabled={read(busy)} onPress={() => setRepo(card, repo)}>{repo}</Button>
+            )),
+            <Button key={`repo-${card.n}-none`} size="xs" variant="outline" disabled={read(busy)} onPress={() => setRepo(card, '')}>{`No project (${bot()}'s folder)`}</Button>
+          ]}
+        </Row>
+      ) : null}
       {/* One array: a mapped list beside other children loses its keys. */}
       <Row gap="xs" wrap align="center">
         {[
           card.category ? <Badge key="category" tone={card.category === 'Actionable' ? 'warning' : 'neutral'}>{card.category}</Badge> : null,
+          group === 'decide' ? (
+            <Button key={`repo-${card.n}`} size="xs" variant="ghost" icon="folder" tooltip="The project the terminal opens in when you pick an action. Press to change it." onPress={() => toggle(card, 'repo')}>
+              {card.repo || 'No project'}
+            </Button>
+          ) : handed && card.repo ? (
+            <Badge key="repo">{card.repo}</Badge>
+          ) : null,
           group === 'info' ? (
-            <Button key={`ack-${card.n}`} size="xs" variant="outline" icon="check" tooltip="Close this card. Nothing is sent to the bot." onPress={() => close(card, 'done')}>
+            <Button key={`ack-${card.n}`} size="xs" variant="outline" icon="check" tooltip="Close this card. No agent is started." onPress={() => close(card, 'done')}>
               Acknowledge
             </Button>
           ) : group === 'paused' ? (
-            <Button key={`resume-${card.n}`} size="xs" variant="outline" icon="play" disabled={read(busy)} tooltip={`${bot()} picks this card up where it stopped, in the card's chat`} onPress={() => act(card, RESUME)}>
+            <Button key={`resume-${card.n}`} size="xs" variant="outline" icon="play" disabled={read(busy)} tooltip="The agent picks this card up where it stopped, in the card's terminal" onPress={() => act(card, RESUME)}>
               Resume
             </Button>
           ) : group === 'doing' ? (
             <Text key="ask" size="xs" muted>
-              {waits ? `${bot()} needs you${card.ask ? `: ${card.ask}` : '.'}` : `${bot()} is on it. Tell it in its chat to pause or finish.`}
+              {waits ? `The agent needs you${card.ask ? `: ${card.ask}` : '.'}` : 'An agent is on it in a terminal. Tell it there to pause or finish.'}
             </Text>
           ) : null,
           group === 'paused' && card.note ? <Text key="note" size="xs" muted>{card.note}</Text> : null,
-          waits && card.chat ? (
-            <Button key={`answer-${card.n}`} size="xs" variant="outline" icon="bot" onPress={() => openChat(card)}>Answer in chat</Button>
+          waits ? (
+            <Button key={`answer-${card.n}`} size="xs" variant="outline" icon="terminal" disabled={read(busy)} onPress={() => openTerminal(card)}>Answer in its terminal</Button>
           ) : null,
           ...(group === 'decide' ? card.replies : []).map((reply) => (
             <Button
@@ -255,7 +279,7 @@ function cardView(card: Card) {
               variant="outline"
               disabled={read(busy)}
               icon={reply.recommended ? 'star' : undefined}
-              tooltip={[`Sends this to ${bot()} now`, reply.detail, reply.recommended ? `Suggested by ${bot()}` : ''].filter(Boolean).join(' · ')}
+              tooltip={[`Opens a terminal with the agent in ${place(card)}`, reply.detail, reply.recommended ? `Suggested by ${bot()}` : ''].filter(Boolean).join(' · ')}
               onPress={() => act(card, reply.label)}
             >
               {reply.label}
@@ -309,26 +333,32 @@ function boardView() {
 }
 
 const STATE_TEXT = { on: 'on', off: 'paused', none: 'not set up' }
-const FIELDS: { key: string; label: string; placeholder?: string; hour?: boolean }[] = [
+const DEFAULTS = { workStart: '9', workEnd: '19', pollMinutes: '5', pollMinutesOff: '15' }
+const EVERY = `(${POLL_MINUTES.slice(0, -1).join(', ')} or ${POLL_MINUTES.at(-1)})`
+const FIELDS: { key: string; label: string; placeholder?: string; number?: 'hour' | 'minutes' }[] = [
   { key: 'bot', label: 'Bot (empty: the only bot here)' },
   { key: 'mailFrom', label: 'Mail: sender domains', placeholder: 'vendor.com, alerts.example.org' },
   { key: 'mailSubject', label: 'Mail: subject contains', placeholder: 'urgent' },
   { key: 'jiraSite', label: 'Jira site', placeholder: 'yourcompany.atlassian.net' },
   { key: 'slackUserId', label: 'Slack member ID', placeholder: 'U012ABCDEF' },
-  { key: 'workStart', label: 'Work day starts (hour)', hour: true },
-  { key: 'workEnd', label: 'Work day ends (hour)', hour: true },
+  { key: 'workStart', label: 'Work day starts (hour)', number: 'hour' },
+  { key: 'workEnd', label: 'Work day ends (hour)', number: 'hour' },
+  { key: 'pollMinutes', label: `Jira and Slack: minutes between checks in work hours ${EVERY}`, number: 'minutes' },
+  { key: 'pollMinutesOff', label: `Jira and Slack: minutes between checks outside work hours ${EVERY}`, number: 'minutes' },
   { key: 'pollModel', label: "Model for Jira and Slack checks (empty: the bot's own)" }
 ]
-const hourOk = (value: string) => /^\d{1,2}$/.test(value.trim()) && Number(value) <= 24
+const numberOk = (kind: 'hour' | 'minutes', value: string) =>
+  /^\d{1,2}$/.test(value.trim()) && (kind === 'hour' ? Number(value) <= 24 : POLL_MINUTES.includes(Number(value)))
+const invalidField = (values: Record<string, string>) => (field: (typeof FIELDS)[number]) => Boolean(field.number) && !numberOk(field.number!, values[field.key] ?? '')
 
 /** Saves the form into the plugin's settings, then sets the bot up from them. */
 async function saveAndApply(): Promise<void> {
   const values = read(draft) ?? {}
-  if (FIELDS.some((field) => field.hour && !hourOk(values[field.key] ?? ''))) return
+  if (FIELDS.some(invalidField(values))) return
   await runSetup(async () => {
     for (const field of FIELDS) {
       const value = (values[field.key] ?? '').trim()
-      await settings.set(field.key, field.hour ? Number(value) : value)
+      await settings.set(field.key, field.number ? Number(value) : value)
     }
     return plugin.request('setup.apply', undefined, { timeoutMs: 120_000 })
   }, 'Set up. New mail, tickets and messages now become cards.')
@@ -339,7 +369,7 @@ function setupView() {
   const values = read(draft)
   if (!s || !values) return <Skeleton shape="block" lines={3} label="Reading setup" />
   const working = read(busy)
-  const invalid = FIELDS.some((field) => field.hour && !hourOk(values[field.key] ?? ''))
+  const invalid = FIELDS.some(invalidField(values))
   const toggle = (which: 'mail' | 'poll', label: string) => (
     <Switch
       key={`switch-${which}`}
@@ -364,14 +394,14 @@ function setupView() {
       {toggle('mail', 'Mail to cards')}
       {toggle('poll', 'Jira and Slack to cards')}
       <Heading level={2}>What to watch</Heading>
-      <Text size="xs" muted>Leave a source empty to keep it off. Jira and Slack are checked every 5 minutes in work hours (Monday to Friday) and every 15 minutes outside them.</Text>
+      <Text size="xs" muted>Leave a source empty to keep it off. A mail becomes a card when it arrives: there is nothing to time. Jira and Slack are checked on a schedule, work hours being Monday to Friday; each check is a run of the bot, so shorter times cost more.</Text>
       {FIELDS.map((field) => (
         <Input
           key={`field-${field.key}`}
           label={field.label}
           placeholder={field.placeholder}
           value={values[field.key] ?? ''}
-          invalid={field.hour ? !hourOk(values[field.key] ?? '') : false}
+          invalid={invalidField(values)(field)}
           onChange={(value) => update(draft, (current) => ({ ...current, [field.key]: value }))}
           onSubmit={saveAndApply}
         />
@@ -382,7 +412,7 @@ function setupView() {
         </Button>
       </Row>
       <Text size="xs" muted>
-        This installs the card skill, the card store (the cards are files in the bot's home folder, shown only in this panel), the poll script and a rule that lets the bot change its cards without asking you, and creates or updates the bot's two automations. Mail needs Gmail connected to the bot; Jira and Slack need those tools on the bot's agent.
+        This installs the card skill, the card store (the cards are files in the bot's home folder, shown only in this panel), the poll script and a rule that lets the bot change its cards without asking you, and creates or updates the bot's two automations. An action you pick on a card opens a terminal with the bot's agent, in the card's project. Mail needs Gmail connected to the bot; Jira and Slack need those tools on the bot's agent.
       </Text>
     </Stack>
   )

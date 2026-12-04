@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { mailEvents, mailPrompt, pollPrompt, readSettings, withAllowHook } from './setup'
+import { mailEvents, mailPrompt, pollPrompt, pollTrigger, readSettings, withAllowHook } from './setup'
 
 test('keeps well-formed settings and reports the rest', () => {
   const { settings, problems } = readSettings({
@@ -10,6 +10,8 @@ test('keeps well-formed settings and reports the rest', () => {
     slackUserId: 'not-an-id',
     workStart: 20,
     workEnd: 8,
+    pollMinutes: 7,
+    pollMinutesOff: 30,
     pollModel: 'small model!'
   })
   assert.deepEqual(settings.mailFrom, ['vendor.com', 'alerts.example.org'])
@@ -18,7 +20,11 @@ test('keeps well-formed settings and reports the rest', () => {
   assert.equal(settings.slackUserId, '')
   assert.deepEqual([settings.workStart, settings.workEnd], [9, 19])
   assert.equal(settings.pollModel, '')
-  assert.equal(problems.length, 5)
+  // A time between checks the schedule cannot keep falls back; the tick is the shorter of the two.
+  assert.deepEqual([settings.pollEvery, settings.pollEveryOff, pollTrigger(settings)], [5, 30, '*/5 * * * *'])
+  assert.equal(pollTrigger({ ...settings, pollEvery: 60, pollEveryOff: 60 }), '0 * * * *')
+  assert.deepEqual([readSettings({}).settings.pollEvery, readSettings({}).settings.pollEveryOff], [5, 15])
+  assert.equal(problems.length, 6)
   assert.deepEqual(mailEvents(settings), [
     'gmail.new_email from=vendor.com,alerts.example.org',
     'gmail.new_email subject="urgent"'

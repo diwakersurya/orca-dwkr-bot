@@ -8,6 +8,9 @@ export type Settings = {
   slackUserId: string
   workStart: number
   workEnd: number
+  /** Minutes between two Jira and Slack checks, in work hours and outside them: each one of POLL_MINUTES. */
+  pollEvery: number
+  pollEveryOff: number
   /** Model for poll runs; '' = the bot's own. */
   pollModel: string
 }
@@ -18,6 +21,8 @@ export const POLL_SCRIPT = 'cards-poll-due.sh'
 export const ALLOW_SCRIPT = 'cards-allow.sh'
 /** The bot's card store, installed as bin/card in its home. */
 export const CARD_SCRIPT = 'card'
+/** The times between checks Settings takes. Each divides the next: the automation ticks at the shorter of the two and skips ticks for the longer. */
+export const POLL_MINUTES = [1, 5, 15, 30, 60]
 
 /**
  * The bot home's `.claude/settings.json` with the hook that runs the allow script (bot/cards-allow.sh,
@@ -68,12 +73,21 @@ export function readSettings(raw: Record<string, unknown>): { settings: Settings
     workStart = 9
     workEnd = 19
   }
+  const minutes = (key: string, fallback: number) => {
+    const value = raw[key]
+    if (value === undefined || value === null || value === '') return fallback
+    if (POLL_MINUTES.includes(value as number)) return value as number
+    problems.push(`"${value}" minutes between checks is not one of ${POLL_MINUTES.join(', ')}: using ${fallback}.`)
+    return fallback
+  }
+  const pollEvery = minutes('pollMinutes', 5)
+  const pollEveryOff = minutes('pollMinutesOff', 15)
   let pollModel = text('pollModel')
   if (pollModel && !/^[\w.:-]+$/.test(pollModel)) {
     problems.push(`Model "${pollModel}" is not a model id: using the bot's own.`)
     pollModel = ''
   }
-  return { settings: { bot, mailFrom, mailSubject, jiraSite, slackUserId, workStart, workEnd, pollModel }, problems }
+  return { settings: { bot, mailFrom, mailSubject, jiraSite, slackUserId, workStart, workEnd, pollEvery, pollEveryOff, pollModel }, problems }
 }
 
 /** The mail automation's `--on` rules; empty when mail is off. */
@@ -96,6 +110,12 @@ export function mailPrompt(s: Settings): string {
 2. Read \`skills/cards/SKILL.md\` in your home folder and make the card as it says. In the card's body, also say which part of the rule matched. Fitting suggested actions: a mail reply draft, a Slack message to a named person or channel, a Jira comment or new ticket, an agent on a named code project.
 
 3. End with only NO_REPLY.`
+}
+
+/** The poll automation's schedule: a tick at the shorter of the two times (bot/cards-poll-due.sh skips ticks for the longer). */
+export function pollTrigger(s: Settings): string {
+  const tick = Math.min(s.pollEvery, s.pollEveryOff)
+  return tick === 60 ? '0 * * * *' : `*/${tick} * * * *`
 }
 
 /** The poller's prompt; null when neither Jira nor Slack is set. */

@@ -3,7 +3,8 @@
 # before each shell command of the bot (a PreToolUse hook in the home's .claude/settings.json).
 #
 # It lets the bot's own card bookkeeping run without a permission prompt: "bin/card ..." (the card
-# store beside this script, and only when the command runs in the bot's home folder) and
+# store beside this script: by that short name only when the command runs in the bot's home folder,
+# by its full path from any folder) and
 # "orca bot item ...", alone, chained, or piped into a read-only filter (head, tail, grep, wc, cut, jq).
 # About every other command it says nothing, so the bot's normal permission setting decides.
 #
@@ -13,17 +14,22 @@ CARDS_HOME="$(cd "$(dirname "$0")/.." && pwd)"
 export CARDS_HOME
 exec awk '
 # One part of the command line (quoted text left out), and the separator before it.
-function allowed(part, after) {
+function allowed(part, after,   rest) {
   gsub(/^[ \t]+|[ \t]+$/, "", part)
   if (part == "") return 1
   if (part ~ /^orca[ \t]+bot[ \t]+item[ \t]+(add|set|comment|done|cancel|link|list|show)([ \t]|$)/) { cards = 1; return 1 }
   # bin/card is a relative path: it is the card store only in the home folder of the bot.
-  if (at_home && part ~ /^(sh[ \t]+)?(\.\/)?bin\/card[ \t]+(add|find|list|show|set|log|done|drop)([ \t]|$)/) { cards = 1; return 1 }
+  if (at_home && part ~ /^(sh[ \t]+)?(\.\/)?bin\/card[ \t]+(add|repos|find|list|show|set|log|done|drop)([ \t]|$)/) { cards = 1; return 1 }
+  # By its full path it is the card store from any folder.
+  rest = part
+  sub(/^sh[ \t]+/, "", rest)
+  if (index(rest, store) == 1 && substr(rest, length(store) + 1) ~ /^[ \t]+(add|repos|find|list|show|set|log|done|drop)([ \t]|$)/) { cards = 1; return 1 }
   return after == "|" && part ~ /^(head|tail|grep|wc|cut|jq)([ \t]|$)/
 }
 { input = input $0 "\n" }
 END {
   single = sprintf("%c", 39)
+  store = ENVIRON["CARDS_HOME"] "/bin/card"
   # The folder the command runs in. Inside the command or its description a quote is escaped, so this key matches only the real one.
   key = "\"cwd\":\""
   at = index(input, key)

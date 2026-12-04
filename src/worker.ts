@@ -1,22 +1,22 @@
 // The plugin's worker: the only part that can reach Orca's CLI and the bot's home folder.
-// It reads and changes the card files there, starts the bot when its owner picks an action, and
-// sets the bot up (skill, card store, poll script, the two automations) from the plugin's settings.
+// It reads and changes the card files there, opens a terminal with the bot's agent when its owner
+// picks an action, and sets the bot up (skill, card store, poll script, the two automations) from the plugin's settings.
 import { execFile } from 'node:child_process'
 import { access, chmod, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { actPrompt, changed, RESUME, toCard, type Card } from './cards'
+import { actPrompt, changed, RESUME, resumeLine, toCard, type Card } from './cards'
 import type { AutomationState, Board, SetupStatus } from './protocol'
-import { ALLOW_SCRIPT, CARD_SCRIPT, MAIL_NAME, POLL_NAME, POLL_SCRIPT, mailEvents, mailPrompt, pollPrompt, readSettings, withAllowHook, type Settings } from './setup'
+import { ALLOW_SCRIPT, CARD_SCRIPT, MAIL_NAME, POLL_NAME, POLL_SCRIPT, mailEvents, mailPrompt, pollPrompt, pollTrigger, readSettings, withAllowHook, type Settings } from './setup'
 
 const ORCA = process.env.ORCA_CLI_COMMAND || 'orca'
 const run = promisify(execFile)
 
 const fail = (code: string, message: string) => Object.assign(new Error(message), { code })
 
-type Bot = { id: string; name: string }
+type Bot = { id: string; name: string; agent?: string }
 /** The owner bot, looked up once per worker run: each `orca` call costs about a second. */
 // ponytail: a renamed or deleted bot is noticed when an orca call fails (the memo is dropped) or the worker restarts.
 let knownBot: { wanted: string; bot: Promise<Bot> } | undefined
@@ -65,39 +65,28 @@ async function changeCard(bot: string, n: number, fields: Record<string, string>
 
 type Automation = { id: string; name: string; enabled: boolean; bot?: { botId: string } }
 
-/**
- * Hands a prompt to the bot as a one-time automation that this starts itself. (Bot mail needs an
- * agent terminal as sender, which a plugin has not.) Left to Orca's scheduler, which looks once a
- * minute, the run started about a minute after the press. So the automation is made disabled (the
- * scheduler never runs it a second time), run by hand at once, and removed when Orca has handed
- * the run to the chat. Answers with the id of the chat the run is in ('' when Orca had not handed
- * it over yet).
- */
-export async function tellBot(bot: string, name: string, prompt: string, runsIn: string): Promise<string> {
-  // Never reached: the automation is disabled. --once needs a time.
-  const by = new Date(Date.now() + 3_600_000).toISOString().replace(/\.\d+Z$/, '+00:00')
-  const made = await orcaJson(['automations', 'create', '--bot', bot, '--once', '--by', by, '--disabled', '--runs-in', runsIn, '--name', name, '--prompt', prompt])
-  const id: string = made.automation.id
-  let handedOver = false
-  let chat = ''
-  try {
-    await orcaCli(['automations', 'run', id])
-    // A new chat takes the run in a second or two; a chat that has to wake up first takes longer.
-    const deadline = Date.now() + 15_000
-    while (!handedOver && Date.now() < deadline) {
-      const [latest] = (await orcaJson(['automations', 'runs', '--id', id])).runs ?? []
-      handedOver = Boolean(latest?.dispatchedAt || latest?.launchedAt)
-      chat = latest?.chatSessionId ?? ''
-      if (!handedOver) await new Promise((wait) => setTimeout(wait, 500))
-    }
-  } catch (error) {
-    // Not started: do not leave it behind.
-    await orcaCli(['automations', 'remove', id]).catch(() => {})
-    throw error
+type Repo = { name: string; path: string }
+/** Orca's projects, asked for at most once a minute: the board is read every few seconds, and the call costs about a second. */
+let knownRepos: { at: number; list: Promise<Repo[]> } | undefined
+function repos(): Promise<Repo[]> {
+  if (!knownRepos || Date.now() - knownRepos.at > 60_000) {
+    const list = orcaJson(['repo', 'list']).then((result) => ((result.repos ?? []) as any[]).map((repo) => ({ name: String(repo.displayName), path: String(repo.path) })))
+    knownRepos = { at: Date.now(), list }
+    list.catch(() => knownRepos?.list === list && (knownRepos = undefined))
   }
-  // ponytail: a run Orca has not handed over in those 15 s keeps its automation, since removing it could drop the run. It is disabled, so it never runs again; remove such leftovers in a later send if they pile up.
-  if (handedOver) await orcaCli(['automations', 'remove', id]).catch(() => {})
-  return chat
+  return knownRepos.list
+}
+
+/**
+ * Opens a terminal with the agent in a folder Orca knows (a project, or the bot's home), shows it,
+ * and gives the agent its prompt. Answers with the terminal's handle. The agent names the tab
+ * itself, from the prompt, which starts with the card's number.
+ */
+export async function openTerminal(agent: string, folder: string, prompt: string): Promise<string> {
+  const launched = await orcaJson(['agent', 'launch', '--agent', agent, '--worktree', `path:${folder}`, '--surface', 'terminal', '--focus', '--prompt', prompt])
+  const handle: string = launched.outcome?.handle ?? ''
+  if (!handle) throw fail('no_terminal', 'Orca opened no terminal for this card.')
+  return handle
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -137,7 +126,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       mail: [s.mailFrom.length ? `from ${s.mailFrom.join(', ')}` : '', s.mailSubject ? `subject has "${s.mailSubject}"` : ''].filter(Boolean).join(' or '),
       jira: s.jiraSite,
       slack: s.slackUserId,
-      hours: `${s.workStart}:00 to ${s.workEnd}:00, Monday to Friday`
+      hours: `every ${s.pollEvery} min ${s.workStart}:00 to ${s.workEnd}:00 Monday to Friday, every ${s.pollEveryOff} min outside that`
     }
     try {
       const bot = await ownerBot(s.bot)
@@ -195,13 +184,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     const events = mailEvents(s)
     await ensure(bot, mail, MAIL_NAME, events.length ? mailPrompt(s) : null, events.flatMap((rule) => ['--on', rule]))
     await ensure(bot, poll, POLL_NAME, pollPrompt(s), [
-      '--trigger', '*/5 * * * *',
-      '--precheck', `sh "${script}" ${s.workStart} ${s.workEnd}`,
+      '--trigger', pollTrigger(s),
+      '--precheck', `sh "${script}" ${s.workStart} ${s.workEnd} ${s.pollEvery} ${s.pollEveryOff}`,
       ...(s.pollModel ? ['--model', s.pollModel] : [])
     ])
   }
 
-  const board = async (bot: Bot): Promise<Board> => ({ bot: bot.name, cards: await readCards(bot.name) })
+  // A board without the project names is still a board.
+  const board = async (bot: Bot): Promise<Board> => ({ bot: bot.name, cards: await readCards(bot.name), repos: (await repos().catch(() => [] as Repo[])).map((repo) => repo.name) })
+  const findCard = async (bot: Bot, n: unknown): Promise<Card | undefined> => {
+    const number = cardNumber(n)
+    return (await readCards(bot.name)).find((one) => one.n === number)
+  }
+  /** Shows the card's terminal in Orca. False: it has none, or that one was closed. */
+  const showTerminal = (card: Card): Promise<boolean> =>
+    card.terminal ? orcaCli(['terminal', 'switch', '--terminal', card.terminal]).then(() => true, () => false) : Promise.resolve(false)
+  /** A new terminal for the card, in its project (the bot's home folder when it names none or one Orca does not know); its handle goes on the card. */
+  async function startTerminal(bot: Bot, card: Card, label: string): Promise<void> {
+    const home = homeOf(bot.name)
+    const folder = (await repos().catch(() => [] as Repo[])).find((repo) => repo.name === card.repo)?.path ?? home
+    // ponytail: the skill and the permission hook are written for Claude Code; another agent of the bot gets the same prompt and may ask before each card command.
+    const handle = await openTerminal(bot.agent || 'claude', folder, actPrompt(card.n, label, home, Boolean(card.terminal)))
+    await changeCard(bot.name, card.n, { terminal: handle })
+  }
   const cardNumber = (n: unknown): number => {
     if (!Number.isInteger(n) || (n as number) < 1) throw fail('no_card', 'That is not a card')
     return n as number
@@ -219,30 +224,41 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('cards.act', async ({ n, label }) => {
     const bot = await ownerBot((await settings()).settings.bot)
-    const card = (await readCards(bot.name)).find((one) => one.n === cardNumber(n))
+    const card = await findCard(bot, n)
     const resume = label === RESUME && card?.group === 'paused'
-    // Only what the card itself offers reaches the bot.
+    // Only what the card itself offers reaches the agent.
     if (!card || !(resume || (card.group === 'decide' && card.replies.some((reply) => reply.label === label)))) {
       throw fail('not_offered', 'This card no longer offers that. Refresh and try again.')
     }
     const before = resume ? 'paused' : 'new'
     await changeCard(bot.name, card.n, resume ? { status: 'doing' } : { status: 'doing', picked: label }, resume ? 'Resumed in the Cards panel' : `Picked in the Cards panel: ${label}`)
     try {
-      // Each card is worked on in a chat of its own; Resume goes back to that chat.
-      const chat = await tellBot(bot.name, `Card ${card.n}: ${card.title}`.slice(0, 80), actPrompt(card.n, label), resume && card.chat ? `chat:${card.chat}` : 'new')
-      if (chat && chat !== card.chat) await changeCard(bot.name, card.n, { chat })
+      // Each card is worked on in a terminal of its own; Resume goes back to it when it is still open.
+      if (resume && (await showTerminal(card))) await orcaCli(['terminal', 'send', '--terminal', card.terminal, '--text', resumeLine(card.n, homeOf(bot.name)), '--enter'])
+      else await startTerminal(bot, card, label)
     } catch (error) {
-      await changeCard(bot.name, card.n, { status: before }, 'The bot could not be started').catch(() => {})
+      await changeCard(bot.name, card.n, { status: before }, 'The terminal could not be opened').catch(() => {})
       throw error
     }
     return board(bot)
   })
 
-  orca.panels.handle('cards.openChat', async ({ chat }) => {
-    if (typeof chat !== 'string' || !/^[\w:-]{1,120}$/.test(chat)) throw fail('no_chat', 'This card has no chat to open')
+  orca.panels.handle('cards.open', async ({ n }) => {
     const bot = await ownerBot((await settings()).settings.bot)
-    await orcaCli(['bot', 'chats', 'open', chat, '--bot', bot.name, '--focus'])
-    return { opened: true }
+    const card = await findCard(bot, n)
+    if (card?.group !== 'doing') throw fail('not_in_hand', 'This card is not in hand. Refresh and try again.')
+    if (!(await showTerminal(card))) await startTerminal(bot, card, RESUME)
+    return board(bot)
+  })
+
+  orca.panels.handle('cards.setRepo', async ({ n, repo }) => {
+    const bot = await ownerBot((await settings()).settings.bot)
+    const card = await findCard(bot, n)
+    // Once a card is in hand its terminal is where it is.
+    if (card?.group !== 'decide') throw fail('not_offered', 'This card no longer takes a project. Refresh and try again.')
+    if (typeof repo !== 'string' || (repo !== '' && !(await repos()).some((one) => one.name === repo))) throw fail('no_project', 'Orca has no project of that name.')
+    await changeCard(bot.name, card.n, { repo }, repo ? `Project set in the Cards panel: ${repo}` : 'Project taken off in the Cards panel')
+    return board(bot)
   })
 
   orca.panels.handle('setup.status', status)

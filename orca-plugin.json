@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "dwkr-bot",
   "name": "dwkr bot",
-  "version": "0.7.1",
-  "description": "An Orca bot turns your mail, Jira tickets and Slack mentions into cards. This panel, and only it, shows them on one screen: pick an action and the bot carries it out in its own chat, where you tell it to pause or finish; acknowledge, snooze or clear the rest right there, without the bot.",
+  "version": "0.8.0",
+  "description": "An Orca bot turns your mail, Jira tickets and Slack mentions into cards. This panel, and only it, shows them on one screen: pick an action and a terminal with the bot's agent opens for it in the card's project, where you tell it to pause or finish; acknowledge, snooze or clear the rest right there, without an agent.",
   "author": {
     "name": "diwakersurya",
     "url": "https://github.com/diwakersurya"
@@ -39,7 +39,7 @@
       {
         "key": "mailFrom",
         "title": "Mail: sender domains",
-        "description": "New mail from these domains becomes a card. Comma separated, for example vendor.com, alerts.example.org. Needs Gmail connected to the bot.",
+        "description": "New mail from these domains becomes a card when it arrives. Comma separated, for example vendor.com, alerts.example.org. Needs Gmail connected to the bot.",
         "type": "string",
         "default": "",
         "maxLength": 300,
@@ -74,7 +74,7 @@
       {
         "key": "workStart",
         "title": "Work day starts (hour)",
-        "description": "Jira and Slack are checked every 5 minutes in work hours, Monday to Friday, and every 15 minutes outside them.",
+        "description": "Work hours are Monday to Friday, from this hour to the hour the work day ends. Jira and Slack are checked at one pace inside them and at another outside.",
         "type": "integer",
         "default": 9,
         "minimum": 0,
@@ -87,6 +87,24 @@
         "default": 19,
         "minimum": 1,
         "maximum": 24
+      },
+      {
+        "key": "pollMinutes",
+        "title": "Jira and Slack: minutes between checks in work hours",
+        "description": "1, 5, 15, 30 or 60. Each check is a run of the bot, so a shorter time costs more. Press Save and update on the Setup tab after changing it.",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 60
+      },
+      {
+        "key": "pollMinutesOff",
+        "title": "Jira and Slack: minutes between checks outside work hours",
+        "description": "1, 5, 15, 30 or 60.",
+        "type": "integer",
+        "default": 15,
+        "minimum": 1,
+        "maximum": 60
       },
       {
         "key": "pollModel",

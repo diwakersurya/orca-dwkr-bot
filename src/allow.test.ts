@@ -20,6 +20,7 @@ test('lets the bot change its cards without a prompt, and nothing else', () => {
   if (process.platform === 'win32') return
   for (const command of [
     'bin/card find https://slack.com/app_redirect?channel=C1',
+    'bin/card repos',
     `bin/card add --category Actionable --priority high --title "Don't; wait" --link https://x.y/z --body "**From:** mail (a > b)\n\nNothing to do" --action "Reply in the thread | Text in the chat first"`,
     'bin/card show 5 | head -20; ./bin/card set 5 --status needs-you --ask "Send this message?" && sh bin/card log 5 \'costs $5\' 2>&1',
     `${ORCA} bot item show 5 | head -3; ${ORCA} bot item show 5 | grep -A8 "Which action"`,
@@ -29,6 +30,10 @@ test('lets the bot change its cards without a prompt, and nothing else', () => {
   ]) {
     assert.ok(allows(command), command)
   }
+  // By its full path the card store is the same file from any folder (a card's terminal may be in a project).
+  assert.ok(allows(`${HOME}/bin/card show 5 | head -20; sh ${HOME}/bin/card set 5 --status paused --note "draft written"`, '/tmp/a-project'))
+  assert.ok(!allows(`${HOME}/bin/card-other show 5`, '/tmp/a-project'))
+  assert.ok(!allows(`${HOME}/bin/card show 5; rm -rf x`, '/tmp/a-project'))
   // The card store is the one in the bot's home: elsewhere "bin/card" is some other file.
   assert.ok(!allows('bin/card show 5', '/tmp/a-project'))
   assert.ok(!allows('bin/card show 5 # "cwd":"' + HOME + '"', '/tmp/a-project'))

@@ -3,14 +3,14 @@ import { existsSync } from 'node:fs'
 import { assert, mockHost, mount, test } from 'orca/testing'
 import type { Card } from './cards'
 import * as panel from './panel'
-import { SAMPLE, STATUS } from './sample'
+import { REPOS, SAMPLE, STATUS } from './sample'
 
-test('closes cards here, and hands an action to the bot when it is pressed', async () => {
+test('closes cards here, and opens a terminal for an action when it is pressed', async () => {
   let cards: Card[] = SAMPLE
   const marks: unknown[] = []
   const acts: unknown[] = []
-  const openedChats: unknown[] = []
-  const answer = () => ({ bot: 'ranger', cards })
+  const shown: unknown[] = []
+  const answer = () => ({ bot: 'ranger', cards, repos: REPOS })
   // Stands in for src/worker.ts, which changes the card's file and answers with the cards after it.
   const host = mockHost({
     requests: {
@@ -22,12 +22,16 @@ test('closes cards here, and hands an action to the bot when it is pressed', asy
       },
       'cards.act': ({ n, label }) => {
         acts.push({ n, label })
-        cards = cards.map((card) => (card.n === n ? { ...card, group: 'doing', chat: 'chat-9' } : card))
+        cards = cards.map((card) => (card.n === n ? { ...card, group: 'doing', terminal: 'term_9' } : card))
         return answer()
       },
-      'cards.openChat': ({ chat }) => {
-        openedChats.push(chat)
-        return { opened: true }
+      'cards.open': ({ n }) => {
+        shown.push(n)
+        return answer()
+      },
+      'cards.setRepo': ({ n, repo }) => {
+        cards = cards.map((card) => (card.n === n ? { ...card, repo } : card))
+        return answer()
       },
       'setup.status': () => STATUS,
       'setup.apply': () => STATUS
@@ -50,13 +54,13 @@ test('closes cards here, and hands an action to the bot when it is pressed', asy
   await view.press({ testId: 'open-7' })
   assert.deepEqual(host.callsOf('shell.openExternal'), [{ url: 'https://example.atlassian.net/browse/CO-1' }])
 
-  // A card handed to the bot is answered in its own chat: here is only the way there.
+  // A card in hand is answered in its own terminal: here is only the way there.
   await view.press({ testId: 'answer-11' })
-  assert.deepEqual(openedChats, ['chat-2'])
-  // Pause, done and drop are said in that chat: a card in hand has no Pause and no Clear here.
+  assert.deepEqual(shown, [11])
+  // Pause, done and drop are said in that terminal: a card in hand has no Pause and no Clear here.
   assert.equal(view.find({ testId: 'pause-11' }), null)
   assert.equal(view.find({ testId: 'clear-11' }), null)
-  // A paused card shows where the bot stopped, and Resume starts the bot again.
+  // A paused card shows where the agent stopped, and Resume takes it up again.
   assert.ok(view.find({ text: 'Cause found, fix not written yet' }))
   await view.press({ testId: 'resume-13' })
   assert.deepEqual(acts.splice(0), [{ n: 13, label: 'Resume' }])
@@ -70,7 +74,15 @@ test('closes cards here, and hands an action to the bot when it is pressed', asy
   await view.press({ text: 'Wake all' })
   assert.ok(view.find({ testId: 'clear-7' }))
 
-  // Acknowledge closes a note, Clear any card not yet handed over: at once, in the card's file, and with an Undo. The bot is not started.
+  // The project a card's terminal opens in is the one the bot named, until its owner picks another.
+  assert.ok(view.find({ testId: 'repo-3' }) && view.find({ text: 'web-app' }))
+  assert.equal(view.find({ testId: 'repo-9' }), null)
+  await view.press({ testId: 'repo-7' })
+  await view.press({ testId: 'repo-7-api' })
+  assert.equal(cards.find((card) => card.n === 7)!.repo, 'api')
+  assert.equal(view.find({ testId: 'repo-7-api' }), null)
+
+  // Acknowledge closes a note, Clear any card not yet handed over: at once, in the card's file, and with an Undo. No agent is started.
   await view.press({ testId: 'ack-9' })
   assert.equal(view.find({ testId: 'ack-9' }), null)
   await view.press({ text: 'Undo' })
@@ -86,10 +98,10 @@ test('closes cards here, and hands an action to the bot when it is pressed', asy
   assert.equal(view.find({ testId: 'send' }), null)
   await view.press({ testId: 'pick-7-Agent triages it' })
   assert.deepEqual(acts, [{ n: 7, label: 'Agent triages it' }])
-  assert.ok(view.find({ text: /Sent #7 to ranger: Agent triages it/ }))
+  assert.ok(view.find({ text: /Opened a terminal for #7 in api: Agent triages it/ }))
   assert.equal(view.find({ testId: 'pick-7-Comment on the ticket' }), null)
   assert.ok(view.find({ text: 'In hand (3)' }))
-  assert.ok(view.find({ testId: 'chat-7' }))
+  assert.ok(view.find({ testId: 'term-7' }))
 
   // The Setup form saves into the plugin's settings.
   await view.select({ label: 'Cards' }, 'setup')
@@ -97,6 +109,10 @@ test('closes cards here, and hands an action to the bot when it is pressed', asy
   await view.press({ text: 'Save and update' })
   assert.equal(host.data().settings.jiraSite, 'acme.atlassian.net')
   assert.equal(host.data().settings.workStart, 9)
+  assert.deepEqual([host.data().settings.pollMinutes, host.data().settings.pollMinutesOff], [5, 15])
+  // A time between checks that the schedule cannot keep is not saved.
+  await view.type({ label: /minutes between checks in work hours/ }, '7')
+  assert.equal(view.find({ testId: 'apply' })!.props.disabled, true)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
@@ -108,7 +124,7 @@ test('opens with the last cards when the worker cannot be read', async () => {
     requests: {
       'cards.list': () => {
         if (down) throw new Error('worker is down')
-        return { bot: 'ranger', cards: SAMPLE }
+        return { bot: 'ranger', cards: SAMPLE, repos: REPOS }
       },
       'setup.status': () => STATUS
     }
